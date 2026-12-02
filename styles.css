@@ -1547,3 +1547,6 @@ body { font-variant-numeric: tabular-nums; }
 .group-hint { margin: -2px 0 6px; font-size: 12px; line-height: 1.4; color: var(--muted); text-wrap: pretty; }
 .group-hint.tile-hint { margin: 0 0 -6px; }
 .mail-text a { overflow-wrap: anywhere; text-decoration: underline; text-underline-offset: 2px; }
+
+/* v80: Sprachwahl auf der Anmeldeseite */
+.login-sprache { display: flex; justify-content: center; margin-top: 18px; }

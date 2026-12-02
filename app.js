@@ -5,6 +5,8 @@ import DOMPurify from './vendor/purify.js';
 import { db, DEMO, matchesView } from './db.js';
 import { STAGE_NAMES } from './demo.js';
 import { APP_NAME, SUPABASE_URL, PUSH_PUBLIC_KEY } from './config.js';
+// tr() ist t() aus i18n.js. In app.js heißt es anders, weil t hier oft ein kurzer Variablenname ist.
+import { t as tr, locale, getLang, setLang, stageLabel } from './i18n.js';
 
 const PALETTE = ['#7fa7c9', '#d98b4f', '#a9b4ae', '#b08fd6', '#6fb58f', '#d9be90', '#e07a7a'];
 
@@ -80,28 +82,28 @@ const byUpdatedDesc = (a, b) => ts(b.updated_at) - ts(a.updated_at);
 const byCreatedDesc = (a, b) => ts(b.created_at) - ts(a.created_at);
 const byHeldDesc = (a, b) => ts(b.held_at) - ts(a.held_at);
 const byName = (a, b) => a.name.localeCompare(b.name, 'de');
-const shortDate = (iso) => new Date(iso).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit' });
-const monthLabel = (iso) => new Date(iso).toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
+const shortDate = (iso) => new Date(iso).toLocaleDateString(locale(), { day: '2-digit', month: '2-digit', year: '2-digit' });
+const monthLabel = (iso) => new Date(iso).toLocaleDateString(locale(), { month: 'long', year: 'numeric' });
 
 function relDate(iso) {
   if (!iso) return '';
   const d = new Date(iso);
   const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const days = Math.round((day(new Date()) - day(d)) / 864e5);
-  if (days <= 0) return 'heute';
-  if (days === 1) return 'gestern';
-  if (days < 7) return `vor ${days} Tagen`;
-  return d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit' });
+  if (days <= 0) return tr('heute');
+  if (days === 1) return tr('gestern');
+  if (days < 7) return tr('vor {days} Tagen', { days });
+  return d.toLocaleDateString(locale(), { day: '2-digit', month: '2-digit', year: '2-digit' });
 }
-const fullDate = (iso) => new Date(iso).toLocaleString('de-DE', {
+const fullDate = (iso) => new Date(iso).toLocaleString(locale(), {
   day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
 });
 
 // Dringlichkeit von Aufgaben. dueInfo beschriftet das Datum einer Aktivität (heute, morgen, überfällig).
 const PRIO = {
-  hoch: { label: 'Hoch', rank: 0 },
-  mittel: { label: 'Mittel', rank: 1 },
-  niedrig: { label: 'Niedrig', rank: 3 },
+  hoch: { label: tr('Hoch'), rank: 0 },
+  mittel: { label: tr('Mittel'), rank: 1 },
+  niedrig: { label: tr('Niedrig'), rank: 3 },
 };
 const prioRank = (c) => PRIO[c.priority]?.rank ?? 2;
 // Reihenfolge offener Deals auf Übersicht, Board und in der Liste (v71): Was heute oder früher fällig ist,
@@ -128,24 +130,24 @@ function dueInfo(due) {
   const days = daysUntil(due);
   if (days === null) return null;
   const date = new Date(due + 'T00:00');
-  if (days < 0) return { label: days === -1 ? 'seit gestern fällig' : `seit ${-days} Tagen fällig`, cls: 'late' };
-  if (days === 0) return { label: 'heute fällig', cls: 'today' };
-  if (days === 1) return { label: 'morgen', cls: 'soon' };
-  if (days < 7) return { label: date.toLocaleDateString('de-DE', { weekday: 'long' }), cls: 'soon' };
-  return { label: date.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' }), cls: '' };
+  if (days < 0) return { label: days === -1 ? tr('seit gestern fällig') : tr('seit {0} Tagen fällig', { 0: -days }), cls: 'late' };
+  if (days === 0) return { label: tr('heute fällig'), cls: 'today' };
+  if (days === 1) return { label: tr('morgen'), cls: 'soon' };
+  if (days < 7) return { label: date.toLocaleDateString(locale(), { weekday: 'long' }), cls: 'soon' };
+  return { label: date.toLocaleDateString(locale(), { day: '2-digit', month: '2-digit' }), cls: '' };
 }
 
 // Sales (32_verkauf.sql): Wert netto in Euro und Status je Deal, wie in Pipedrive. Ein Deal gehört zu Sales,
 // sobald er eine Zeile in „verkauf“ hat, alle anderen Karten bleiben reine Aufgaben.
-const VK_STATUS = [['offen', 'In Bearbeitung'], ['gewonnen', 'Gewonnen'], ['verloren', 'Verloren']];
+const VK_STATUS = [['offen', tr('In Bearbeitung')], ['gewonnen', tr('Gewonnen')], ['verloren', tr('Verloren')]];
 const VK = Object.fromEntries(VK_STATUS);
-const EUR = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
+const EUR = new Intl.NumberFormat(locale(), { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
 const eur = (n) => EUR.format(Number(n) || 0);
 // Kurz für Karten und Spaltenköpfe: 22.500 € wird „22,5 Tsd. €“, 339.000 € „339 Tsd. €“, 1.250.000 € „1,25 Mio. €“
 function eurKurz(n) {
   const v = Number(n) || 0;
-  if (v >= 1e6) return `${(v / 1e6).toLocaleString('de-DE', { maximumFractionDigits: 2 })} Mio. €`;
-  if (v >= 1e4) return `${(v / 1e3).toLocaleString('de-DE', { maximumFractionDigits: v < 1e5 ? 1 : 0 })} Tsd. €`;
+  if (v >= 1e6) return tr('{0} Mio. €', { 0: (v / 1e6).toLocaleString(locale(), { maximumFractionDigits: 2 }) });
+  if (v >= 1e4) return tr('{0} Tsd. €', { 0: (v / 1e3).toLocaleString(locale(), { maximumFractionDigits: v < 1e5 ? 1 : 0 }) });
   return eur(v);
 }
 // Eingabe wie „25.000“, „25000,50“, „25 Tsd.“, „25k“ oder „1,2 Mio“. Leer ergibt null, keine Zahl NaN.
@@ -161,17 +163,17 @@ function parseWert(s) {
   if (!/^\d+(\.\d+)?$/.test(t)) return NaN;
   return Math.round(Number(t) * f * 100) / 100;
 }
-const wertText = (v) => (v === null || v === undefined || v === '' ? '' : Number(v).toLocaleString('de-DE', { maximumFractionDigits: 2 }));
+const wertText = (v) => (v === null || v === undefined || v === '' ? '' : Number(v).toLocaleString(locale(), { maximumFractionDigits: 2 }));
 
 // Aktivitäten (29_aktivitaeten.sql): geplante Schritte an Deal, Kontakt oder Firma, wie in Pipedrive.
 // Die Wiedervorlage ist eine Aktivität der Art „wiedervorlage“.
-const AKT_ARTEN = [['wiedervorlage', 'Wiedervorlage', 'bell'], ['anruf', 'Anruf', 'phone'], ['mail', 'Mail', 'mail'],
-  ['termin', 'Termin', 'calendar'], ['aufgabe', 'To-do', 'check']];
+const AKT_ARTEN = [['wiedervorlage', tr('Wiedervorlage'), 'bell'], ['anruf', tr('Anruf'), 'phone'], ['mail', tr('Mail'), 'mail'],
+  ['termin', tr('Termin'), 'calendar'], ['aufgabe', tr('To-do'), 'check']];
 const AKT = Object.fromEntries(AKT_ARTEN.map(([k, label, icon]) => [k, { label, icon }]));
-const aktName = (a) => (a.titel || '').trim() || AKT[a.art]?.label || 'Aktivität';
+const aktName = (a) => (a.titel || '').trim() || AKT[a.art]?.label || tr('Aktivität');
 const aktZeit = (a) => (a.uhrzeit ? String(a.uhrzeit).slice(0, 5) : '');
 const byAkt = (a, b) => a.faellig.localeCompare(b.faellig) || (aktZeit(a) || '99').localeCompare(aktZeit(b) || '99') || a.id - b.id;
-const AKT_SCHRITTE = [[0, 'Heute'], [1, 'Morgen'], [3, 'In 3 Tagen'], [7, 'In 1 Woche'], [14, 'In 2 Wochen']];
+const AKT_SCHRITTE = [[0, tr('Heute')], [1, tr('Morgen')], [3, tr('In 3 Tagen')], [7, tr('In 1 Woche')], [14, tr('In 2 Wochen')]];
 
 // Spaltenart aus dem Namen: To-Dos, Ongoing, Feedback von Anderen, Zukünftig, Erledigt
 function stageKind(stage) {
@@ -233,20 +235,20 @@ function htmlToText(h) {
 
 function friendly(err) {
   const m = String(err?.message || err);
-  if (/invalid login credentials/i.test(m)) return 'E-Mail oder Passwort stimmt nicht.';
-  if (/insufficient_aal|aal2 session is required/i.test(m)) return 'Bitte zuerst den Code aus deiner Authenticator-App bestätigen. Lade die Seite neu, dann kommt das Feld dafür.';
+  if (/invalid login credentials/i.test(m)) return tr('E-Mail oder Passwort stimmt nicht.');
+  if (/insufficient_aal|aal2 session is required/i.test(m)) return tr('Bitte zuerst den Code aus deiner Authenticator-App bestätigen. Lade die Seite neu, dann kommt das Feld dafür.');
   // Freigabeseite noch einmal geladen, nachdem Claude den Zugang schon bekommen hat. Neu anmelden würde ihn wieder beenden.
-  if (/authorization not found/i.test(m)) return 'Diese Freigabe ist schon erledigt. Bitte dieses Fenster schließen und in Claude weitermachen. Hier nicht neu anmelden, das würde die Verbindung zu Claude wieder trennen.';
-  if (/totp|invalid.*code|code.*invalid|mfa/i.test(m)) return 'Der Code stimmt nicht. Bitte den aktuellen Code aus der App eingeben.';
-  if (/email not confirmed/i.test(m)) return 'Bitte zuerst den Link in der Bestätigungsmail anklicken.';
-  if (/already registered|already exists/i.test(m)) return 'Für diese E-Mail gibt es schon ein Konto. Bitte anmelden.';
-  if (/password should be|weak password/i.test(m)) return 'Das Passwort ist zu kurz oder zu einfach.';
-  if (/signups? not allowed|user not found/i.test(m)) return 'Diese E-Mail-Adresse ist nicht freigeschaltet.';
-  if (/rate limit|too many|security purposes/i.test(m)) return 'Zu viele Versuche. Bitte ein paar Minuten warten.';
-  if (/expired|invalid.*(otp|token)|token.*invalid/i.test(m)) return 'Der Code ist falsch oder abgelaufen.';
-  if (/row-level security|permission denied/i.test(m)) return 'Keine Berechtigung. Ist deine E-Mail freigeschaltet?';
-  if (/failed to fetch|networkerror|load failed/i.test(m)) return 'Keine Verbindung zum Server.';
-  return m;
+  if (/authorization not found/i.test(m)) return tr('Diese Freigabe ist schon erledigt. Bitte dieses Fenster schließen und in Claude weitermachen. Hier nicht neu anmelden, das würde die Verbindung zu Claude wieder trennen.');
+  if (/totp|invalid.*code|code.*invalid|mfa/i.test(m)) return tr('Der Code stimmt nicht. Bitte den aktuellen Code aus der App eingeben.');
+  if (/email not confirmed/i.test(m)) return tr('Bitte zuerst den Link in der Bestätigungsmail anklicken.');
+  if (/already registered|already exists/i.test(m)) return tr('Für diese E-Mail gibt es schon ein Konto. Bitte anmelden.');
+  if (/password should be|weak password/i.test(m)) return tr('Das Passwort ist zu kurz oder zu einfach.');
+  if (/signups? not allowed|user not found/i.test(m)) return tr('Diese E-Mail-Adresse ist nicht freigeschaltet.');
+  if (/rate limit|too many|security purposes/i.test(m)) return tr('Zu viele Versuche. Bitte ein paar Minuten warten.');
+  if (/expired|invalid.*(otp|token)|token.*invalid/i.test(m)) return tr('Der Code ist falsch oder abgelaufen.');
+  if (/row-level security|permission denied/i.test(m)) return tr('Keine Berechtigung. Ist deine E-Mail freigeschaltet?');
+  if (/failed to fetch|networkerror|load failed/i.test(m)) return tr('Keine Verbindung zum Server.');
+  return tr(m);
 }
 
 // ---------------------------------------------------------------------------
@@ -358,15 +360,15 @@ function App() {
   }, [session ? (session.user?.id || session.user?.email || 'sitzung') : null, recovery]);
 
   if (offline && !session) return html`<${OfflineScreen} onRetry=${() => setVersuch((n) => n + 1)} />`;
-  if (session === undefined) return html`<div class="boot">Lädt …</div>`;
+  if (session === undefined) return html`<div class="boot">${tr('Lädt …')}</div>`;
   const loginDone = (s) => { setRecovery(false); setSession(s); };
   if (!session) return html`<${Login} start="login" onDone=${loginDone} />`;
-  if (!mfa) return html`<div class="boot">Lädt …</div>`;
+  if (!mfa) return html`<div class="boot">${tr('Lädt …')}</div>`;
   // Neues Passwort: erst der Code (falls ein Faktor eingerichtet ist), dann das Passwort,
   // ohne Faktor erst das Passwort und danach die Einrichtung
   if (mfa.step === 'challenge') {
     return html`<${MfaScreen} step=${mfa.step} factorId=${mfa.factorId} onDone=${() => setMfa({ step: 'ok' })}
-      note=${recovery ? 'Zum Festlegen des neuen Passworts zuerst den Code aus deiner Authenticator-App eingeben.' : ''} />`;
+      note=${recovery ? tr('Zum Festlegen des neuen Passworts zuerst den Code aus deiner Authenticator-App eingeben.') : ''} />`;
   }
   if (recovery) return html`<${Login} start="newpass" onDone=${loginDone} />`;
   if (mfa.step !== 'ok') {
@@ -382,9 +384,9 @@ function OfflineScreen({ onRetry }) {
   return html`<div class="login-wrap">
     <div class="login-card">
       <div class="brand"><${BrandMark} /><span class="brand-name">${APP_NAME}</span></div>
-      <h1 class="login-title">Keine Verbindung</h1>
-      <p class="muted small">Du bist weiter angemeldet. Das CRM erreicht den Server gerade nicht und versucht es von selbst wieder, sobald das Netz zurück ist.</p>
-      <div class="form-actions"><button type="button" class="btn primary" onClick=${onRetry}>Jetzt neu versuchen</button></div>
+      <h1 class="login-title">${tr('Keine Verbindung')}</h1>
+      <p class="muted small">${tr('Du bist weiter angemeldet. Das CRM erreicht den Server gerade nicht und versucht es von selbst wieder, sobald das Netz zurück ist.')}</p>
+      <div class="form-actions"><button type="button" class="btn primary" onClick=${onRetry}>${tr('Jetzt neu versuchen')}</button></div>
     </div>
   </div>`;
 }
@@ -398,7 +400,7 @@ function ClaudeConsent({ id, session }) {
   // Anfrage schon erledigt: dann kein „Mit anderem Konto anmelden“ anbieten, das würde Claude wieder trennen
   const [done, setDone] = useState(false);
   useEffect(() => {
-    if (!id) { setMsg('Der Link ist unvollständig. Bitte die Verbindung in Claude neu starten.'); return; }
+    if (!id) { setMsg(tr('Der Link ist unvollständig. Bitte die Verbindung in Claude neu starten.')); return; }
     db.oauthDetails(id)
       .then(async (d) => {
         if (!d.redirect_url) { setInfo(d); return; }
@@ -424,28 +426,28 @@ function ClaudeConsent({ id, session }) {
   return html`<div class="login-wrap">
     <div class="login-card">
       <div class="brand"><${BrandMark} /><span class="brand-name">${APP_NAME}</span></div>
-      <h1 class="login-title">Zugriff freigeben</h1>
+      <h1 class="login-title">${tr('Zugriff freigeben')}</h1>
       ${info ? html`
-        <p><strong>${info.client?.name || info.client?.client_name || 'Ein Programm'}</strong> möchte in deinem Namen auf das CRM zugreifen.</p>
-        <p class="muted small">Es darf dann genau das, was du in der App darfst: lesen, Deals anlegen und ändern, Notizen schreiben. Löschen geht auf diesem Weg nicht.</p>
-        <p class="muted small">Angemeldet als ${session.user?.email}${target && html`, zurück an ${target}`}</p>
+        <p><strong>${info.client?.name || info.client?.client_name || tr('Ein Programm')}</strong> ${tr('möchte in deinem Namen auf das CRM zugreifen.')}</p>
+        <p class="muted small">${tr('Es darf dann genau das, was du in der App darfst: lesen, Deals anlegen und ändern, Notizen schreiben. Löschen geht auf diesem Weg nicht.')}</p>
+        <p class="muted small">${tr('Angemeldet als')} ${session.user?.email}${target && html`${tr(', zurück an')} ${target}`}</p>
         <div class="consent-actions">
-          <button class="btn primary" disabled=${busy} onClick=${() => decide(true)}>Erlauben</button>
-          <button class="btn" disabled=${busy} onClick=${() => decide(false)}>Ablehnen</button>
+          <button class="btn primary" disabled=${busy} onClick=${() => decide(true)}>${tr('Erlauben')}</button>
+          <button class="btn" disabled=${busy} onClick=${() => decide(false)}>${tr('Ablehnen')}</button>
         </div>`
-    : !msg && html`<p class="muted small">Lädt …</p>`}
+    : !msg && html`<p class="muted small">${tr('Lädt …')}</p>`}
       ${msg && html`<p class="form-error" role="alert">${msg}</p>`}
-      ${!done && html`<div class="login-links"><button type="button" class="btn link sm" onClick=${() => db.signOut()}>Mit anderem Konto anmelden</button></div>`}
+      ${!done && html`<div class="login-links"><button type="button" class="btn link sm" onClick=${() => db.signOut()}>${tr('Mit anderem Konto anmelden')}</button></div>`}
     </div>
   </div>`;
 }
 
 // Feld für den 6-stelligen Code mit Bestätigen-Knopf
 function CodeField({ code, setCode, busy }) {
-  return html`<label class="field"><span>Code aus der App</span>
+  return html`<label class="field"><span>${tr('Code aus der App')}</span>
       <input class="code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required
         value=${code} onInput=${(e) => setCode(e.target.value.replace(/\D/g, ''))} /></label>
-    <button class="btn primary full" disabled=${busy || code.length !== 6}>${busy ? 'Prüfe …' : 'Bestätigen'}</button>`;
+    <button class="btn primary full" disabled=${busy || code.length !== 6}>${busy ? tr('Prüfe …') : tr('Bestätigen')}</button>`;
 }
 
 // Neuen zweiten Faktor einrichten: Link fürs iPhone, QR-Code oder Schlüssel zum
@@ -471,16 +473,16 @@ function MfaSetup({ onDone }) {
   }
 
   return html`<form class="form" onSubmit=${submit}>
-    ${!setup ? html`<p class="muted small">${msg ? '' : 'Lädt …'}</p>` : html`
-      <p class="small"><strong>Passwort-Manager (z. B. NordPass):</strong> Schlüssel kopieren und im Eintrag fürs CRM als Zwei-Faktor-Code (2FA) einfügen.</p>
+    ${!setup ? html`<p class="muted small">${msg ? '' : tr('Lädt …')}</p>` : html`
+      <p class="small"><strong>${tr('Passwort-Manager (z. B. NordPass):')}</strong> ${tr('Schlüssel kopieren und im Eintrag fürs CRM als Zwei-Faktor-Code (2FA) einfügen.')}</p>
       <div class="mfa-key">
         <code class="mfa-secret">${setup.secret}</code>
-        <button type="button" class="btn sm" onClick=${copy}>${copied ? 'Kopiert' : 'Kopieren'}</button>
+        <button type="button" class="btn sm" onClick=${copy}>${copied ? tr('Kopiert') : tr('Kopieren')}</button>
       </div>
-      <p class="small"><strong>iPhone ohne Passwort-Manager:</strong> <a href=${setup.uri}>hier tippen</a> und „Code hinzufügen“ bestätigen, dann liegt der Code in „Passwörter“.</p>
-      <details class="more"><summary>QR-Code zum Scannen</summary>
-        <img class="mfa-qr" src=${setup.qr} alt="QR-Code für die Authenticator-App" /></details>
-      <p class="muted small">Danach den ersten Code aus der App hier eingeben.</p>
+      <p class="small"><strong>${tr('iPhone ohne Passwort-Manager:')}</strong> <a href=${setup.uri}>${tr('hier tippen')}</a> ${tr('und „Code hinzufügen“ bestätigen, dann liegt der Code in „Passwörter“.')}</p>
+      <details class="more"><summary>${tr('QR-Code zum Scannen')}</summary>
+        <img class="mfa-qr" src=${setup.qr} alt=${tr('QR-Code für die Authenticator-App')} /></details>
+      <p class="muted small">${tr('Danach den ersten Code aus der App hier eingeben.')}</p>
       <${CodeField} code=${code} setCode=${setCode} busy=${busy} />`}
     ${msg && html`<p class="form-error" role="alert">${msg}</p>`}
   </form>`;
@@ -504,16 +506,16 @@ function MfaScreen({ step, factorId, onDone, note = '' }) {
   return html`<div class="login-wrap">
     <div class="login-card">
       <div class="brand"><${BrandMark} /><span class="brand-name">${APP_NAME}</span></div>
-      <h1 class="login-title">${step === 'enroll' ? 'Zwei-Faktor einrichten' : 'Bestätigungscode'}</h1>
+      <h1 class="login-title">${step === 'enroll' ? tr('Zwei-Faktor einrichten') : tr('Bestätigungscode')}</h1>
       ${step === 'enroll' ? html`
-        <p class="muted small">Zum Schutz deiner Daten fragt das CRM nach dem Passwort zusätzlich einen 6-stelligen Code ab. Den erzeugt dein Passwort-Manager oder eine Authenticator-App.</p>
+        <p class="muted small">${tr('Zum Schutz deiner Daten fragt das CRM nach dem Passwort zusätzlich einen 6-stelligen Code ab. Den erzeugt dein Passwort-Manager oder eine Authenticator-App.')}</p>
         <${MfaSetup} onDone=${onDone} />`
     : html`<form class="form" onSubmit=${submit}>
-        <p class="muted small">${note || 'Gib den aktuellen 6-stelligen Code aus deinem Passwort-Manager oder deiner Authenticator-App ein.'}</p>
+        <p class="muted small">${note || tr('Gib den aktuellen 6-stelligen Code aus deinem Passwort-Manager oder deiner Authenticator-App ein.')}</p>
         <${CodeField} code=${code} setCode=${setCode} busy=${busy} />
       </form>
       ${msg && html`<p class="form-error" role="alert">${msg}</p>`}`}
-      <div class="login-links"><button type="button" class="btn link sm" onClick=${() => db.signOut()}>Abmelden</button></div>
+      <div class="login-links"><button type="button" class="btn link sm" onClick=${() => db.signOut()}>${tr('Abmelden')}</button></div>
     </div>
   </div>`;
 }
@@ -541,38 +543,39 @@ function Login({ start, onDone }) {
         ls.set('crm-email', mail);
         const s = await db.signUp(mail, password);
         if (s) onDone(s);
-        else { setInfo('Fast geschafft: Bitte den Link in der Bestätigungsmail anklicken und dich dann hier anmelden.'); setMode('login'); }
+        else { setInfo(tr('Fast geschafft: Bitte den Link in der Bestätigungsmail anklicken und dich dann hier anmelden.')); setMode('login'); }
       } else if (mode === 'reset') {
         await db.resetPassword(mail);
-        setInfo('Wir haben dir einen Link geschickt. Darüber legst du ein neues Passwort fest.');
+        setInfo(tr('Wir haben dir einen Link geschickt. Darüber legst du ein neues Passwort fest.'));
       } else if (mode === 'newpass') {
         onDone(await db.setPassword(password));
       }
     } catch (err) { setMsg(friendly(err)); } finally { setBusy(false); }
   }
 
-  const titles = { login: 'Anmelden', signup: 'Konto anlegen', reset: 'Passwort vergessen', newpass: 'Neues Passwort' };
+  const titles = { login: tr('Anmelden'), signup: tr('Konto anlegen'), reset: tr('Passwort vergessen'), newpass: tr('Neues Passwort') };
   return html`<div class="login-wrap">
     <div class="login-card">
       <div class="brand"><${BrandMark} /><span class="brand-name">${APP_NAME}</span></div>
       <form class="form" onSubmit=${submit}>
         <h1 class="login-title">${titles[mode]}</h1>
-        ${mode !== 'newpass' && html`<label class="field"><span>E-Mail</span>
+        ${mode !== 'newpass' && html`<label class="field"><span>${tr('E-Mail')}</span>
           <input type="email" autocomplete="email" required value=${email} onInput=${(e) => setEmail(e.target.value)} /></label>`}
-        ${mode !== 'reset' && html`<label class="field"><span>Passwort</span>
+        ${mode !== 'reset' && html`<label class="field"><span>${tr('Passwort')}</span>
           <input type="password" required minlength=${mode === 'login' ? 1 : 8}
             autocomplete=${mode === 'login' ? 'current-password' : 'new-password'}
             value=${password} onInput=${(e) => setPassword(e.target.value)} /></label>`}
-        ${(mode === 'signup' || mode === 'newpass') && html`<p class="muted small">Mindestens 8 Zeichen.</p>`}
-        <button class="btn primary full" disabled=${busy}>${busy ? 'Einen Moment …' : titles[mode]}</button>
+        ${(mode === 'signup' || mode === 'newpass') && html`<p class="muted small">${tr('Mindestens 8 Zeichen.')}</p>`}
+        <button class="btn primary full" disabled=${busy}>${busy ? tr('Einen Moment …') : titles[mode]}</button>
         <div class="login-links">
-          ${mode === 'login' && html`<button type="button" class="btn link sm" onClick=${() => switchTo('signup')}>Erstes Mal hier? Konto anlegen</button>
-            <button type="button" class="btn link sm" onClick=${() => switchTo('reset')}>Passwort vergessen?</button>`}
-          ${(mode === 'signup' || mode === 'reset') && html`<button type="button" class="btn link sm" onClick=${() => switchTo('login')}>Zurück zur Anmeldung</button>`}
+          ${mode === 'login' && html`<button type="button" class="btn link sm" onClick=${() => switchTo('signup')}>${tr('Erstes Mal hier? Konto anlegen')}</button>
+            <button type="button" class="btn link sm" onClick=${() => switchTo('reset')}>${tr('Passwort vergessen?')}</button>`}
+          ${(mode === 'signup' || mode === 'reset') && html`<button type="button" class="btn link sm" onClick=${() => switchTo('login')}>${tr('Zurück zur Anmeldung')}</button>`}
         </div>
       </form>
       ${info && html`<p class="form-info" role="status">${info}</p>`}
       ${msg && html`<p class="form-error" role="alert">${msg}</p>`}
+      <div class="login-sprache"><${SprachKnoepfe} onPick=${(v) => setLang(v)} /></div>
     </div>
   </div>`;
 }
@@ -581,15 +584,15 @@ function Login({ start, onDone }) {
 // Hauptansicht: lädt die Daten, Navigation, Routen
 // ---------------------------------------------------------------------------
 const TABS = [
-  ['heute', 'Übersicht', 'home', '#/heute'],
-  ['board', 'Board', 'board', '#/board'],
-  ['sales', 'Sales', 'sales', '#/sales'],
-  ['postfach', 'Postfach', 'mail', '#/postfach'],
-  ['kampagnen', 'Kampagnen', 'send', '#/kampagnen'],
-  ['kalender', 'Kalender', 'calendar', '#/kalender'],
-  ['meetings', 'Meetings', 'mic', '#/meetings'],
-  ['kontakte', 'Kontakte', 'person', '#/kontakte'],
-  ['firmen', 'Firmen', 'building', '#/firmen'],
+  ['heute', tr('Übersicht'), 'home', '#/heute'],
+  ['board', tr('Board'), 'board', '#/board'],
+  ['sales', tr('Sales'), 'sales', '#/sales'],
+  ['postfach', tr('Postfach'), 'mail', '#/postfach'],
+  ['kampagnen', tr('Kampagnen'), 'send', '#/kampagnen'],
+  ['kalender', tr('Kalender'), 'calendar', '#/kalender'],
+  ['meetings', tr('Meetings'), 'mic', '#/meetings'],
+  ['kontakte', tr('Kontakte'), 'person', '#/kontakte'],
+  ['firmen', tr('Firmen'), 'building', '#/firmen'],
 ];
 // Am Handy stehen unten nur diese vier, alles andere unter „Mehr“ (v75)
 const TABS_HANDY = ['heute', 'board', 'kalender', 'postfach'];
@@ -689,6 +692,12 @@ function Main({ session }) {
     return () => clearInterval(t);
   }, [refreshCounts]);
 
+  // Sprache aus den Einstellungen der Person (v80). Weicht sie von diesem Gerät ab, lädt die Seite einmal neu.
+  useEffect(() => {
+    const sprache = data?.einstellungen?.sprache;
+    if ((sprache === 'de' || sprache === 'en') && sprache !== getLang()) setLang(sprache);
+  }, [data?.einstellungen?.sprache]);
+
   const actions = useMemo(() => {
     const me = (session?.user?.email || '').toLowerCase();
     // Verlauf einer Karte neu holen, die Einträge schreibt die Datenbank selbst
@@ -741,7 +750,7 @@ function Main({ session }) {
       // Abhaken mit „Rückgängig“
       async aktErledigt(a) {
         await aktAendern(a, { erledigt_at: new Date().toISOString(), erledigt_von: me });
-        setToast({ text: `„${aktName(a)}“ erledigt`, undo: () => aktAendern(a, { erledigt_at: null, erledigt_von: null }) });
+        setToast({ text: tr('„{0}“ erledigt', { 0: aktName(a) }), undo: () => aktAendern(a, { erledigt_at: null, erledigt_von: null }) });
       },
       async aktLoeschen(a) {
         try {
@@ -803,12 +812,12 @@ function Main({ session }) {
       // Auf die Sperrliste. Die Datenbank sperrt betroffene Kontakte in offenen Kampagnen selbst, deshalb danach neu laden.
       async sperren(eintrag, grund = 'manuell') {
         const e = String(eintrag || '').trim().toLowerCase();
-        if ((dataRef.current?.sperrliste || []).some((x) => x.eintrag === e)) { setToast({ text: `${e} steht schon auf der Sperrliste.` }); return null; }
+        if ((dataRef.current?.sperrliste || []).some((x) => x.eintrag === e)) { setToast({ text: tr('{e} steht schon auf der Sperrliste.', { e }) }); return null; }
         try {
           const saved = await db.insert('sperrliste', { owner: me, eintrag: e, grund });
           const kontakte = await db.list('kampagne_kontakte');
           setData((d) => ({ ...d, sperrliste: [...d.sperrliste, saved], kampagne_kontakte: kontakte }));
-          setToast({ text: `${e} steht jetzt auf der Sperrliste.` });
+          setToast({ text: tr('{e} steht jetzt auf der Sperrliste.', { e }) });
           return saved;
         } catch (err) { fail(err); throw err; }
       },
@@ -939,7 +948,7 @@ function Main({ session }) {
       sharesOf.get(x.card_id).push(x);
     });
     // „claude“: Änderungen über den CRM-Zugang für Claude (tools/crm_mcp.py)
-    const userName = new Map([...data.users.map((u) => [u.email.toLowerCase(), u.name]), ['claude', 'Claude']]);
+    const userName = new Map([...data.users.map((u) => [u.email.toLowerCase(), u.name]), ['claude', tr('Claude')]]);
     const projectSharesOf = new Map();
     data.project_shares.forEach((x) => {
       if (!projectSharesOf.has(x.project_id)) projectSharesOf.set(x.project_id, []);
@@ -1028,8 +1037,8 @@ function Main({ session }) {
   const attention = useMemo(() => {
     if (!data || !idx || data.role === 'gast') return { n: 0, title: '' };
     const f = followUpOf(myOpen(data.cards, (session?.user?.email || '').toLowerCase()), idx);
-    const title = [f.answered.length && `${f.answered.length} ${f.answered.length === 1 ? 'Antwort' : 'Antworten'} da`,
-      f.dueAll.length && `${f.dueAll.length} fällig`].filter(Boolean).join(', ');
+    const title = [f.answered.length && tr('{0} da', { 0: f.answered.length === 1 ? tr('1 Antwort') : tr('{n} Antworten', { n: f.answered.length }) }),
+      f.dueAll.length && tr('{n} fällig', { n: f.dueAll.length })].filter(Boolean).join(', ');
     return { n: f.answered.length + f.dueAll.length, title };
   }, [data, idx]);
   const kStand = useMemo(() => (data ? kampagnenStand(data) : new Map()),
@@ -1041,16 +1050,16 @@ function Main({ session }) {
   }, [attention.n, !data]);
 
   async function logout() {
-    if (DEMO && !confirm('Demo-Daten auf den Anfangszustand zurücksetzen?')) return;
+    if (DEMO && !confirm(tr('Demo-Daten auf den Anfangszustand zurücksetzen?'))) return;
     await db.signOut();
   }
 
   if (!data) {
     return html`<div class="boot">${loadError ? html`<div class="boot-error">
       <p>${loadError}</p>
-      <button class="btn primary" onClick=${load}>Erneut versuchen</button>
-      <button class="btn ghost" onClick=${logout}>Abmelden</button>
-    </div>` : 'Lädt …'}</div>`;
+      <button class="btn primary" onClick=${load}>${tr('Erneut versuchen')}</button>
+      <button class="btn ghost" onClick=${logout}>${tr('Abmelden')}</button>
+    </div>` : tr('Lädt …')}</div>`;
   }
 
   const me = (session?.user?.email || '').toLowerCase();
@@ -1120,12 +1129,12 @@ function Main({ session }) {
   }
   const page = isGuest ? html`<${GuestHome} />` : renderPage(bg);
   const tab = isGuest ? 'geteilt' : TAB_OF[bg[0]] || 'heute';
-  const tabs = isGuest ? [['geteilt', 'Geteilt', 'board', '#/geteilt']] : TABS;
+  const tabs = isGuest ? [['geteilt', tr('Geteilt'), 'board', '#/geteilt']] : TABS;
   // Kleine Zahlen wie in Pipedrive: was auf der Übersicht ansteht, neue Mails seit dem letzten Blick ins Postfach
   const navCount = isGuest ? {} : {
     heute: [attention.n, attention.title, 'warn'],
-    postfach: [data.postfach_neu || 0, `${data.postfach_neu} neu seit deinem letzten Blick ins Postfach`, ''],
-    kampagnen: (() => { const n = [...kStand.values()].reduce((x, st) => x + st.dran.length, 0); return [n, `Heute ${n} Kampagnen-Mails dran`, '']; })(),
+    postfach: [data.postfach_neu || 0, tr('{postfach_neu} neu seit deinem letzten Blick ins Postfach', { postfach_neu: data.postfach_neu }), ''],
+    kampagnen: (() => { const n = [...kStand.values()].reduce((x, st) => x + st.dran.length, 0); return [n, tr('Heute {n} Kampagnen-Mails dran', { n }), '']; })(),
   };
   const countMark = (key) => {
     const [n, title, cls] = navCount[key] || [];
@@ -1141,8 +1150,8 @@ function Main({ session }) {
           ${tabs.map(([key, label, , href]) => html`<a key=${key} href=${href} class=${tab === key ? 'on' : ''}>${label}${countMark(key)}</a>`)}
         </nav>
         <div class="topbar-end">
-          ${DEMO && html`<span class="badge demo">Demo</span>`}
-          <a class="icon-btn" href="#/einstellungen" title="Einstellungen" aria-label="Einstellungen"><${Icon} n="settings" /></a>
+          ${DEMO && html`<span class="badge demo">${tr('Demo')}</span>`}
+          <a class="icon-btn" href="#/einstellungen" title=${tr('Einstellungen')} aria-label=${tr('Einstellungen')}><${Icon} n="settings" /></a>
         </div>
       </header>
       <main class="main">${page}</main>
@@ -1150,18 +1159,18 @@ function Main({ session }) {
         ${(isGuest ? tabs : tabs.filter(([key]) => TABS_HANDY.includes(key))).map(([key, label, icon, href]) => html`<a key=${key} href=${href}
           class=${tab === key ? 'on' : ''} onClick=${() => setMehr(false)}><span class="tab-ico"><${Icon} n=${icon} />${countMark(key)}</span><span>${label}</span></a>`)}
         ${!isGuest && html`<button type="button" class=${'tab-mehr' + (mehr || !TABS_HANDY.includes(tab) || sec === 'einstellungen' ? ' on' : '')}
-          aria-expanded=${mehr} onClick=${() => setMehr(!mehr)}><span class="tab-ico"><${Icon} n="more" /></span><span>Mehr</span></button>`}
+          aria-expanded=${mehr} onClick=${() => setMehr(!mehr)}><span class="tab-ico"><${Icon} n="more" /></span><span>${tr('Mehr')}</span></button>`}
       </nav>
       ${mehr && !isGuest && html`<div class="mehr-hinten" onClick=${() => setMehr(false)}></div>
-        <nav class="mehr-menue" aria-label="Weitere Bereiche">
-          ${[...tabs.filter(([key]) => !TABS_HANDY.includes(key)), ['einstellungen', 'Einstellungen', 'settings', '#/einstellungen']]
+        <nav class="mehr-menue" aria-label=${tr('Weitere Bereiche')}>
+          ${[...tabs.filter(([key]) => !TABS_HANDY.includes(key)), ['einstellungen', tr('Einstellungen'), 'settings', '#/einstellungen']]
             .map(([key, label, icon, href]) => html`<a key=${key} href=${href} class=${tab === key || sec === key ? 'on' : ''}
               onClick=${() => setMehr(false)}><${Icon} n=${icon} /><span>${label}</span>${countMark(key)}</a>`)}
         </nav>`}
       ${overlay}
       ${toast && html`<div class="toast" role="alert" onClick=${() => setToast(null)}>
         <span>${toast.text}</span>
-        ${toast.undo && html`<button class="toast-undo" onClick=${() => { toast.undo(); setToast(null); }}>Rückgängig</button>`}
+        ${toast.undo && html`<button class="toast-undo" onClick=${() => { toast.undo(); setToast(null); }}>${tr('Rückgängig')}</button>`}
       </div>`}
     </div>
   <//>`;
@@ -1195,7 +1204,7 @@ function Sheet({ title, onClose, action, children }) {
   return html`<div class="overlay">
     <div class="sheet" role="dialog" aria-modal="true" aria-label=${title}>
       <div class="sheet-head">
-        <button class="icon-btn" onClick=${onClose} aria-label="Schließen"><${Icon} n="back" /></button>
+        <button class="icon-btn" onClick=${onClose} aria-label=${tr('Schließen')}><${Icon} n="back" /></button>
         <h2>${title}</h2>
         ${action && html`<div class="head-action">${action}</div>`}
       </div>
@@ -1206,18 +1215,18 @@ function Sheet({ title, onClose, action, children }) {
 
 // Farbschemas: Schlüssel für data-theme, Name, Hintergrund und Akzent fürs Farbmuster
 const THEMES = [
-  ['', 'Waldgrün', '#1c2723', '#bf9969'],
-  ['anthrazit', 'Anthrazit', '#18191b', '#bf9969'],
-  ['nacht', 'Nachtblau', '#121826', '#7aa2f7'],
-  ['aubergine', 'Aubergine', '#1f1716', '#bf9969'],
-  ['petrol', 'Petrol', '#0f1f22', '#4fb3a9'],
-  ['bordeaux', 'Bordeaux', '#1e1215', '#e0a96d'],
-  ['schiefer', 'Schiefer', '#1b1f24', '#e08a5a'],
-  ['violett', 'Violett', '#18142a', '#b49bf2'],
-  ['hell', 'Hell', '#faf9f6', '#354840'],
-  ['sand', 'Sand', '#f6f1e7', '#9a6b2f'],
-  ['nebel', 'Nebel', '#f3f6fa', '#2f5fb3'],
-  ['salbei', 'Salbei', '#f2f5f0', '#4f7a5a'],
+  ['', tr('Waldgrün'), '#1c2723', '#bf9969'],
+  ['anthrazit', tr('Anthrazit'), '#18191b', '#bf9969'],
+  ['nacht', tr('Nachtblau'), '#121826', '#7aa2f7'],
+  ['aubergine', tr('Aubergine'), '#1f1716', '#bf9969'],
+  ['petrol', tr('Petrol'), '#0f1f22', '#4fb3a9'],
+  ['bordeaux', tr('Bordeaux'), '#1e1215', '#e0a96d'],
+  ['schiefer', tr('Schiefer'), '#1b1f24', '#e08a5a'],
+  ['violett', tr('Violett'), '#18142a', '#b49bf2'],
+  ['hell', tr('Hell'), '#faf9f6', '#354840'],
+  ['sand', tr('Sand'), '#f6f1e7', '#9a6b2f'],
+  ['nebel', tr('Nebel'), '#f3f6fa', '#2f5fb3'],
+  ['salbei', tr('Salbei'), '#f2f5f0', '#4f7a5a'],
 ];
 function applyTheme(key) {
   if (key) document.documentElement.dataset.theme = key;
@@ -1234,18 +1243,18 @@ function applyTheme(key) {
 const MCP_URL = `${SUPABASE_URL}/functions/v1/crm-mcp`;
 const claudeUrl = (q) => `https://claude.ai/new?q=${encodeURIComponent(q)}`;
 const claudeAsk = {
-  deal: (c) => `Schau dir im CRM (Connector „CRM“) den Deal ${c.id} „${c.title}“ an und fasse kurz zusammen, wo er steht und was als Nächstes zu tun ist.`,
-  person: (p) => `Schau dir im CRM (Connector „CRM“) den Kontakt ${p.id} „${p.name}“ an und fasse zusammen, was mit der Person läuft und was offen ist.`,
-  org: (o) => `Schau dir im CRM (Connector „CRM“) die Firma ${o.id} „${o.name}“ an und fasse zusammen, welche Kontakte und Deals es gibt und was offen ist.`,
-  mail: (m) => `Lies im CRM (Connector „CRM“) die Mail ${m.id} „${m.subject || 'ohne Betreff'}“ und schlag mir eine Antwort und die nächsten Schritte vor.`,
+  deal: (c) => tr('Schau dir im CRM (Connector „CRM“) den Deal {id} „{title}“ an und fasse kurz zusammen, wo er steht und was als Nächstes zu tun ist.', { id: c.id, title: c.title }),
+  person: (p) => tr('Schau dir im CRM (Connector „CRM“) den Kontakt {id} „{name}“ an und fasse zusammen, was mit der Person läuft und was offen ist.', { id: p.id, name: p.name }),
+  org: (o) => tr('Schau dir im CRM (Connector „CRM“) die Firma {id} „{name}“ an und fasse zusammen, welche Kontakte und Deals es gibt und was offen ist.', { id: o.id, name: o.name }),
+  mail: (m) => tr('Lies im CRM (Connector „CRM“) die Mail {id} „{1}“ und schlag mir eine Antwort und die nächsten Schritte vor.', { id: m.id, 1: m.subject || tr('ohne Betreff') }),
 };
 
-function ClaudeButton({ prompt, cls = 'btn sm', label = 'Mit Claude' }) {
+function ClaudeButton({ prompt, cls = 'btn sm', label = tr('Mit Claude') }) {
   const { claude } = useApp();
   const ok = !!claude?.verbunden;
   return html`<a class=${cls} href=${ok ? claudeUrl(prompt) : `#/claude?frage=${encodeURIComponent(prompt)}`}
-    target=${ok ? '_blank' : null} rel=${ok ? 'noopener' : null} aria-label="Mit Claude besprechen"
-    title=${ok ? 'In Claude besprechen: neuer Chat in deinem Claude-Konto' : 'Claude ist noch nicht mit dem CRM verbunden'}
+    target=${ok ? '_blank' : null} rel=${ok ? 'noopener' : null} aria-label=${tr('Mit Claude besprechen')}
+    title=${ok ? tr('In Claude besprechen: neuer Chat in deinem Claude-Konto') : tr('Claude ist noch nicht mit dem CRM verbunden')}
     onClick=${(e) => e.stopPropagation()}><${Icon} n="spark" />${label}</a>`;
 }
 
@@ -1266,37 +1275,34 @@ function ClaudeSheet({ query }) {
     setBusy(true);
     const c = await actions.checkClaude();
     setBusy(false);
-    actions.notify(c?.verbunden ? 'Claude ist mit dem CRM verbunden.' : 'Claude ist noch nicht verbunden.');
+    actions.notify(c?.verbunden ? tr('Claude ist mit dem CRM verbunden.') : tr('Claude ist noch nicht verbunden.'));
   }
   async function copy() {
-    try { await navigator.clipboard.writeText(MCP_URL); actions.notify('Adresse kopiert.'); } catch { actions.notify(MCP_URL); }
+    try { await navigator.clipboard.writeText(MCP_URL); actions.notify(tr('Adresse kopiert.')); } catch { actions.notify(MCP_URL); }
   }
-  return html`<${Sheet} title="Claude und CRM" onClose=${() => back('#/heute')}>
+  return html`<${Sheet} title=${tr('Claude und CRM')} onClose=${() => back('#/heute')}>
     <section class="form claude-connect">
       <div class=${'notice claude-' + state}>${state === 'ok'
-    ? html`<strong>Verbunden.</strong> Claude arbeitet in deinem eigenen Claude-Konto mit dem CRM${st.zuletzt ? `, zuletzt genutzt ${fullDate(st.zuletzt)}` : ''}.`
+    ? html`<strong>${tr('Verbunden.')}</strong> ${tr('Claude arbeitet in deinem eigenen Claude-Konto mit dem CRM')}${st.zuletzt ? tr(', zuletzt genutzt {0}', { 0: fullDate(st.zuletzt) }) : ''}.`
     : state === 'getrennt'
-      ? html`<strong>Verbindung getrennt.</strong> Das passiert nach jeder neuen Anmeldung mit Code im CRM. In Claude einmal neu verbinden, dann geht es weiter.`
-      : html`<strong>Noch nicht verbunden.</strong> Einmal einrichten, dann kann Claude in deinem eigenen Claude-Konto mit dem CRM arbeiten.`}</div>
+      ? html`<strong>${tr('Verbindung getrennt.')}</strong> ${tr('Das passiert nach jeder neuen Anmeldung mit Code im CRM. In Claude einmal neu verbinden, dann geht es weiter.')}`
+      : html`<strong>${tr('Noch nicht verbunden.')}</strong> ${tr('Einmal einrichten, dann kann Claude in deinem eigenen Claude-Konto mit dem CRM arbeiten.')}`}</div>
       ${state !== 'ok' && html`<ol class="steps">
-        <li><a href="https://claude.ai/settings/connectors" target="_blank" rel="noopener">claude.ai → Einstellungen → Konnektoren</a> öffnen.
-          Dort muss dein eigenes Claude-Konto angemeldet sein.</li>
+        <li><a href="https://claude.ai/settings/connectors" target="_blank" rel="noopener">${tr('claude.ai → Einstellungen → Konnektoren')}</a> ${tr('öffnen. Dort muss dein eigenes Claude-Konto angemeldet sein.')}</li>
         ${state === 'neu' ? html`
-          <li>„Benutzerdefinierten Konnektor hinzufügen“ mit dem Namen <code>CRM</code> und dieser Adresse:
-            <span class="copy-line"><code>${MCP_URL}</code><button type="button" class="btn xs" onClick=${copy}>Kopieren</button></span></li>
-          <li>Beim Connector „Verbinden“ klicken. Es öffnet sich das CRM: mit deiner CRM-Anmeldung und dem Code anmelden, dann „Erlauben“.</li>`
-    : html`<li>Beim Connector „CRM“ auf „Verbinden“ klicken. Die Freigabe springt von selbst zurück zu Claude.
-            Danach im CRM nicht noch einmal mit Code anmelden, sonst trennt sich Claude wieder.</li>`}
-        <li>Hierher zurückkommen, der Stand aktualisiert sich von selbst.</li>
+          <li>${tr('„Benutzerdefinierten Konnektor hinzufügen“ mit dem Namen')} <code>${tr('CRM')}</code> ${tr('und dieser Adresse:')}
+            <span class="copy-line"><code>${MCP_URL}</code><button type="button" class="btn xs" onClick=${copy}>${tr('Kopieren')}</button></span></li>
+          <li>${tr('Beim Connector „Verbinden“ klicken. Es öffnet sich das CRM: mit deiner CRM-Anmeldung und dem Code anmelden, dann „Erlauben“.')}</li>`
+    : html`<li>${tr('Beim Connector „CRM“ auf „Verbinden“ klicken. Die Freigabe springt von selbst zurück zu Claude. Danach im CRM nicht noch einmal mit Code anmelden, sonst trennt sich Claude wieder.')}</li>`}
+        <li>${tr('Hierher zurückkommen, der Stand aktualisiert sich von selbst.')}</li>
       </ol>`}
       <div class="form-actions">
         ${frage && html`<a class=${'btn' + (state === 'ok' ? ' primary' : '')} href=${claudeUrl(frage)} target="_blank" rel="noopener">
-          <${Icon} n="spark" />${state === 'ok' ? 'Frage in Claude öffnen' : 'Trotzdem in Claude öffnen'}</a>`}
-        <button type="button" class="btn ghost" disabled=${busy} onClick=${check}>${busy ? 'Prüft …' : 'Verbindung prüfen'}</button>
+          <${Icon} n="spark" />${state === 'ok' ? tr('Frage in Claude öffnen') : tr('Trotzdem in Claude öffnen')}</a>`}
+        <button type="button" class="btn ghost" disabled=${busy} onClick=${check}>${busy ? tr('Prüft …') : tr('Verbindung prüfen')}</button>
       </div>
-      ${frage && html`<p class="muted small">Frage an Claude: ${frage}</p>`}
-      <p class="muted small">Die Knöpfe „Mit Claude“ bei Deals, Kontakten, Firmen und Mails öffnen einen neuen Chat mit einer passenden Frage.
-        Claude sieht im CRM genau das, was du in der App siehst, und gibt nichts ohne deinen Auftrag frei.</p>
+      ${frage && html`<p class="muted small">${tr('Frage an Claude:')} ${frage}</p>`}
+      <p class="muted small">${tr('Die Knöpfe „Mit Claude“ bei Deals, Kontakten, Firmen und Mails öffnen einen neuen Chat mit einer passenden Frage. Claude sieht im CRM genau das, was du in der App siehst, und gibt nichts ohne deinen Auftrag frei.')}</p>
     </section>
   <//>`;
 }
@@ -1313,13 +1319,13 @@ const alsApp = () => matchMedia('(display-mode: standalone)').matches || navigat
 function installAnleitung() {
   const u = navigator.userAgent;
   if (istIos()) {
-    if (/CriOS/.test(u)) return 'In Chrome rechts in der Adresszeile auf das Teilen-Symbol (Quadrat mit Pfeil) tippen, dann auf „Zum Home-Bildschirm“ und „Hinzufügen“.';
-    if (/EdgiOS/.test(u)) return 'In Edge unten auf das Menü tippen, dann auf „Teilen“ und „Zum Home-Bildschirm“.';
-    if (/FxiOS/.test(u)) return 'In Firefox unten auf das Menü tippen, dann auf „Teilen“ und „Zum Home-Bildschirm“.';
-    return 'In Safari unten auf „Teilen“ (Quadrat mit Pfeil) tippen, dann auf „Zum Home-Bildschirm“ und „Hinzufügen“.';
+    if (/CriOS/.test(u)) return tr('In Chrome rechts in der Adresszeile auf das Teilen-Symbol (Quadrat mit Pfeil) tippen, dann auf „Zum Home-Bildschirm“ und „Hinzufügen“.');
+    if (/EdgiOS/.test(u)) return tr('In Edge unten auf das Menü tippen, dann auf „Teilen“ und „Zum Home-Bildschirm“.');
+    if (/FxiOS/.test(u)) return tr('In Firefox unten auf das Menü tippen, dann auf „Teilen“ und „Zum Home-Bildschirm“.');
+    return tr('In Safari unten auf „Teilen“ (Quadrat mit Pfeil) tippen, dann auf „Zum Home-Bildschirm“ und „Hinzufügen“.');
   }
-  if (/Android/.test(u)) return 'In Chrome oben rechts auf das Menü (drei Punkte) tippen, dann auf „App installieren“ oder „Zum Startbildschirm hinzufügen“.';
-  return 'In Chrome oder Edge rechts in der Adresszeile auf das Symbol „App installieren“ klicken.';
+  if (/Android/.test(u)) return tr('In Chrome oben rechts auf das Menü (drei Punkte) tippen, dann auf „App installieren“ oder „Zum Startbildschirm hinzufügen“.');
+  return tr('In Chrome oder Edge rechts in der Adresszeile auf das Symbol „App installieren“ klicken.');
 }
 
 function InstallSettings() {
@@ -1338,29 +1344,29 @@ function InstallSettings() {
     neuZeichnen((n) => n + 1);
     try {
       await e.prompt();
-      if ((await e.userChoice)?.outcome === 'accepted') actions.notify('Das CRM wird als App installiert.');
+      if ((await e.userChoice)?.outcome === 'accepted') actions.notify(tr('Das CRM wird als App installiert.'));
     } catch { /* abgebrochen */ }
   }
-  return html`<div class="field"><span>App</span>
+  return html`<div class="field"><span>${tr('App')}</span>
     <p class="small">${istIos()
-    ? 'Als App auf dem Home-Bildschirm öffnet sich das CRM ohne Adressleiste. Erinnerungen kommen am iPhone nur in der App an.'
-    : 'Als App öffnet sich das CRM in einem eigenen Fenster ohne Adressleiste.'}</p>
-    ${installEreignis ? html`<div class="form-actions"><button type="button" class="btn primary" onClick=${installieren}><${Icon} n="home" />App installieren</button></div>`
+    ? tr('Als App auf dem Home-Bildschirm öffnet sich das CRM ohne Adressleiste. Erinnerungen kommen am iPhone nur in der App an.')
+    : tr('Als App öffnet sich das CRM in einem eigenen Fenster ohne Adressleiste.')}</p>
+    ${installEreignis ? html`<div class="form-actions"><button type="button" class="btn primary" onClick=${installieren}><${Icon} n="home" />${tr('App installieren')}</button></div>`
     : html`<p class="muted small">${installAnleitung()}</p>`}
   </div>`;
 }
 
 // Erinnerungen per Push-Mitteilung (21_wiedervorlagen.sql, Funktion „erinnerung“), je Gerät einzuschalten.
 // Am iPhone nur, wenn das CRM als App auf dem Home-Bildschirm liegt.
-const PUSH_OK = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const PUSH_OK = 'serviceWorker' in navigator && tr('PushManager') in window && tr('Notification') in window;
 const pushKey = (s) => {
   const t = s.replace(/-/g, '+').replace(/_/g, '/');
   return Uint8Array.from(atob(t + '='.repeat((4 - (t.length % 4)) % 4)), (c) => c.charCodeAt(0));
 };
 const deviceName = () => {
   const u = navigator.userAgent;
-  return /iPhone/.test(u) ? 'iPhone' : /iPad/.test(u) ? 'iPad' : /Android/.test(u) ? 'Android'
-    : /Windows/.test(u) ? 'Windows' : /Mac/.test(u) ? 'Mac' : 'Gerät';
+  return /iPhone/.test(u) ? 'iPhone' : /iPad/.test(u) ? 'iPad' : /Android/.test(u) ? tr('Android')
+    : /Windows/.test(u) ? tr('Windows') : /Mac/.test(u) ? tr('Mac') : tr('Gerät');
 };
 
 function PushSettings() {
@@ -1385,7 +1391,7 @@ function PushSettings() {
       const j = sub.toJSON();
       await db.upsert('push_abos', { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, geraet: deviceName() }, 'endpoint');
       setState('an');
-      actions.notify('Erinnerungen sind auf diesem Gerät eingeschaltet. „Test senden“ zeigt, ob sie ankommen.');
+      actions.notify(tr('Erinnerungen sind auf diesem Gerät eingeschaltet. „Test senden“ zeigt, ob sie ankommen.'));
     } catch (e) { actions.fail(e); } finally { setBusy(false); }
   }
   async function off() {
@@ -1404,20 +1410,20 @@ function PushSettings() {
     try {
       const r = await db.pushTest();
       const bad = (r.geraete || []).filter((g) => g.fehler);
-      actions.notify(bad.length ? `Nicht angekommen auf: ${bad.map((g) => `${g.geraet} (${g.fehler})`).join(', ')}` : 'Mitteilung ist unterwegs.');
+      actions.notify(bad.length ? tr('Nicht angekommen auf: {0}', { 0: bad.map((g) => `${g.geraet} (${g.fehler})`).join(', ') }) : tr('Mitteilung ist unterwegs.'));
     } catch (e) { actions.fail(e); } finally { setBusy(false); }
   }
-  return html`<div class="field"><span>Erinnerungen</span>
-    ${state === 'nicht' ? html`<p class="small">${DEMO ? 'Im Demo-Modus gibt es keine Mitteilungen.' : ios
-      ? `Am iPhone kommen Mitteilungen nur an, wenn das CRM als App auf dem Home-Bildschirm liegt. ${installAnleitung()} Danach das CRM von dort öffnen und hier einschalten.`
-      : 'Dieser Browser kann keine Mitteilungen empfangen.'}</p>`
-    : state === 'blockiert' ? html`<p class="small">Mitteilungen sind für das CRM blockiert. In den Einstellungen des Browsers oder des iPhones für das CRM erlauben, dann hier einschalten.</p>`
-      : html`<p class="small">${state === 'an' ? 'Auf diesem Gerät eingeschaltet. ' : 'Auf diesem Gerät aus. '}Mo bis Fr um 7:30 Uhr kommt eine Mitteilung, wenn Wiedervorlagen fällig sind, sonst nichts.</p>
+  return html`<div class="field"><span>${tr('Erinnerungen')}</span>
+    ${state === 'nicht' ? html`<p class="small">${DEMO ? tr('Im Demo-Modus gibt es keine Mitteilungen.') : ios
+      ? tr('Am iPhone kommen Mitteilungen nur an, wenn das CRM als App auf dem Home-Bildschirm liegt. {0} Danach das CRM von dort öffnen und hier einschalten.', { 0: installAnleitung() })
+      : tr('Dieser Browser kann keine Mitteilungen empfangen.')}</p>`
+    : state === 'blockiert' ? html`<p class="small">${tr('Mitteilungen sind für das CRM blockiert. In den Einstellungen des Browsers oder des iPhones für das CRM erlauben, dann hier einschalten.')}</p>`
+      : html`<p class="small">${state === 'an' ? tr('Auf diesem Gerät eingeschaltet. ') : tr('Auf diesem Gerät aus. ')}${tr('Mo bis Fr um 7:30 Uhr kommt eine Mitteilung, wenn Wiedervorlagen fällig sind, sonst nichts.')}</p>
       <div class="form-actions">
         ${state === 'an' ? html`
-          <button type="button" class="btn" disabled=${busy} onClick=${test}>Test senden</button>
-          <button type="button" class="btn ghost" disabled=${busy} onClick=${off}>Ausschalten</button>`
-        : html`<button type="button" class="btn primary" disabled=${busy || state === 'lädt'} onClick=${on}>Erinnerungen einschalten</button>`}
+          <button type="button" class="btn" disabled=${busy} onClick=${test}>${tr('Test senden')}</button>
+          <button type="button" class="btn ghost" disabled=${busy} onClick=${off}>${tr('Ausschalten')}</button>`
+        : html`<button type="button" class="btn primary" disabled=${busy || state === 'lädt'} onClick=${on}>${tr('Erinnerungen einschalten')}</button>`}
       </div>`}
   </div>`;
 }
@@ -1436,27 +1442,27 @@ function TerminLinkSettings() {
     const std = alsLink(link);
     const eigene = Object.fromEntries(Object.entries(je).map(([k, v]) => [k, alsLink(v)]).filter(([, v]) => v));
     const falsch = [std, ...Object.values(eigene)].find((v) => v && !istLink(v));
-    if (falsch) { actions.fail(new Error(`Das sieht nicht wie ein Link aus: ${falsch}`)); return; }
+    if (falsch) { actions.fail(new Error(tr('Das sieht nicht wie ein Link aus: {falsch}', { falsch }))); return; }
     setBusy(true);
     try {
       await actions.saveEinstellungen({ terminlink: std, terminsatz: satz.trim(), terminlinks: eigene });
       setLink(std);
       setJe(eigene);
-      actions.notify('Terminlink gespeichert.');
+      actions.notify(tr('Terminlink gespeichert.'));
     } catch { /* Meldung kommt über fail */ } finally { setBusy(false); }
   }
-  return html`<div class="field"><span>Terminlink</span>
-    <p class="muted small">Der Knopf „Terminlink“ im Mailfenster fügt Satz und Link dort ein, wo der Cursor steht. Zum Beispiel dein Calendly-Link. Gilt auf allen Geräten.</p>
-    <input type="url" inputmode="url" placeholder="https://calendly.com/dein-name/30min" value=${link} onInput=${(e) => setLink(e.target.value)} aria-label="Terminlink" />
-    <input value=${satz} onInput=${(e) => setSatz(e.target.value)} placeholder="Ohne Satz, nur der Link" aria-label="Satz vor dem Link" />
-    <p class="muted small">Satz vor dem Link. Leer lassen, wenn nur der Link eingefügt werden soll.</p>
+  return html`<div class="field"><span>${tr('Terminlink')}</span>
+    <p class="muted small">${tr('Der Knopf „Terminlink“ im Mailfenster fügt Satz und Link dort ein, wo der Cursor steht. Zum Beispiel dein Calendly-Link. Gilt auf allen Geräten.')}</p>
+    <input type="url" inputmode="url" placeholder="https://calendly.com/dein-name/30min" value=${link} onInput=${(e) => setLink(e.target.value)} aria-label=${tr('Terminlink')} />
+    <input value=${satz} onInput=${(e) => setSatz(e.target.value)} placeholder=${tr('Ohne Satz, nur der Link')} aria-label=${tr('Satz vor dem Link')} />
+    <p class="muted small">${tr('Satz vor dem Link. Leer lassen, wenn nur der Link eingefügt werden soll.')}</p>
     ${konten.length > 1 && html`<details class="more" open=${Object.keys(einstellungen.terminlinks || {}).length > 0}>
-      <summary>Je Postfach ein anderer Link</summary>
+      <summary>${tr('Je Postfach ein anderer Link')}</summary>
       ${konten.map((k) => html`<label class="field" key=${k.address}><span>${k.address}</span>
-        <input type="url" inputmode="url" placeholder="wie oben" value=${je[k.address] || ''}
+        <input type="url" inputmode="url" placeholder=${tr('wie oben')} value=${je[k.address] || ''}
           onInput=${(e) => setJe({ ...je, [k.address]: e.target.value })} /></label>`)}
     </details>`}
-    <div class="form-actions"><button type="button" class="btn" disabled=${busy || gleich} onClick=${save}>${busy ? 'Speichert …' : 'Terminlink speichern'}</button></div>
+    <div class="form-actions"><button type="button" class="btn" disabled=${busy || gleich} onClick=${save}>${busy ? tr('Speichert …') : tr('Terminlink speichern')}</button></div>
   </div>`;
 }
 
@@ -1472,10 +1478,10 @@ function KalenderSettings() {
     const neu = aus.has(id) ? [...aus].filter((x) => x !== id) : [...aus, id];
     try { await actions.saveEinstellungen({ kalender_aus: neu }); } catch { /* Meldung kommt über fail */ }
   }
-  return html`<div class="field"><span>Kalender</span>
+  return html`<div class="field"><span>${tr('Kalender')}</span>
     <div class="chips">${kalender.map(([id, name]) => html`<button type="button" key=${id}
       class=${'chip toggle' + (aus.has(id) ? '' : ' on')} title=${id} onClick=${() => umschalten(id)}>${name}</button>`)}</div>
-    <p class="muted small">Ausgeschaltete Kalender zeigt das CRM nirgends mehr, auf allen deinen Geräten. Abgeglichen werden sie weiter, Einschalten holt sie sofort zurück.</p>
+    <p class="muted small">${tr('Ausgeschaltete Kalender zeigt das CRM nirgends mehr, auf allen deinen Geräten. Abgeglichen werden sie weiter, Einschalten holt sie sofort zurück.')}</p>
   </div>`;
 }
 
@@ -1488,22 +1494,51 @@ function ProjekteSettings() {
   if (!eigene.length) return null;
   async function umschalten(p) {
     const offen = cards.filter((c) => c.project_id === p.id && !c.archived).length;
-    if (!p.archiviert && !confirm(`„${p.name}“ archivieren? Die Pipeline verschwindet aus der Auswahl, ${offen === 1 ? 'ihr offener Deal kommt' : `ihre ${offen} offenen Deals kommen`} ins Archiv. Gelöscht wird nichts.`)) return;
+    if (!p.archiviert && !confirm(tr('„{name}“ archivieren? Die Pipeline verschwindet aus der Auswahl, {1} ins Archiv. Gelöscht wird nichts.', { name: p.name, 1: offen === 1 ? tr('ihr offener Deal kommt') : tr('ihre {offen} offenen Deals kommen', { offen }) }))) return;
     setBusy(p.id);
     try {
       const n = await db.rpc('projekt_archivieren', { pid: p.id, an: !p.archiviert });
       await actions.load();
-      actions.notify(p.archiviert ? `„${p.name}“ ist zurück, ${n === 1 ? '1 Deal' : `${n} Deals`} wieder auf dem Board.`
-        : `„${p.name}“ archiviert, ${n === 1 ? '1 Deal' : `${n} Deals`} im Archiv.`);
+      actions.notify(p.archiviert ? tr('„{name}“ ist zurück, {1} wieder auf dem Board.', { name: p.name, 1: n === 1 ? tr('1 Deal') : tr('{n} Deals', { n }) })
+        : tr('„{name}“ archiviert, {1} im Archiv.', { name: p.name, 1: n === 1 ? tr('1 Deal') : tr('{n} Deals', { n }) }));
     } catch (e) { actions.fail(e); } finally { setBusy(null); }
   }
-  return html`<div class="field"><span>Pipelines</span>
+  return html`<div class="field"><span>${tr('Pipelines')}</span>
     ${eigene.map((p) => html`<div class="projekt-zeile" key=${p.id} style=${`--pc:${p.color}`}>
-      <span class="pchip"><span class="dot"></span>${p.name}${p.archiviert ? html` <span class="muted">· archiviert</span>` : ''}</span>
+      <span class="pchip"><span class="dot"></span>${p.name}${p.archiviert ? html` <span class="muted">${tr('· archiviert')}</span>` : ''}</span>
       <button type="button" class="btn ghost xs" disabled=${busy === p.id} onClick=${() => umschalten(p)}>
-        ${busy === p.id ? '…' : p.archiviert ? 'Zurückholen' : 'Archivieren'}</button>
+        ${busy === p.id ? '…' : p.archiviert ? tr('Zurückholen') : tr('Archivieren')}</button>
     </div>`)}
-    <p class="muted small">Eine archivierte Pipeline steht in keiner Auswahl mehr. Ihre Deals bleiben über die Suche oben, bei Kontakt und Firma und in Sales auffindbar.</p>
+    <p class="muted small">${tr('Eine archivierte Pipeline steht in keiner Auswahl mehr. Ihre Deals bleiben über die Suche oben, bei Kontakt und Firma und in Sales auffindbar.')}</p>
+  </div>`;
+}
+
+// Sprache der Oberfläche (v80): gilt je Person auf allen Geräten (nutzer_einstellungen.werte.sprache).
+// Die Überschrift steht absichtlich in beiden Sprachen da, damit man immer zurückfindet.
+function SpracheSettings() {
+  const { actions } = useApp();
+  const [busy, setBusy] = useState(false);
+  async function pick(v) {
+    if (v === getLang() || busy) return;
+    setBusy(true);
+    try {
+      await actions.saveEinstellungen({ sprache: v });
+    } catch {
+      setBusy(false);
+      return;
+    }
+    setLang(v);
+  }
+  return html`<div class="field"><span>Sprache · Language</span>
+    <${SprachKnoepfe} busy=${busy} onPick=${pick} />
+    <p class="muted small">${tr('Gilt für dich auf allen Geräten. Inhalte wie Deals, Notizen und Mails bleiben, wie sie geschrieben wurden.')}</p>
+  </div>`;
+}
+
+function SprachKnoepfe({ busy, onPick }) {
+  return html`<div class="seg small" role="group" aria-label="Sprache · Language">
+    ${[['de', 'Deutsch'], ['en', 'English']].map(([k, name]) => html`<button type="button" key=${k} lang=${k}
+      class=${'seg-btn' + (getLang() === k ? ' on' : '')} disabled=${busy} onClick=${() => onPick(k)}>${name}</button>`)}
   </div>`;
 }
 
@@ -1516,39 +1551,40 @@ function SettingsSheet({ onLogout }) {
   async function factorDone(factorId) {
     await db.mfaRemoveOthers(factorId);
     setNewFactor(false);
-    actions.notify('Neuer zweiter Faktor aktiv. Alte Codes gelten nicht mehr.');
+    actions.notify(tr('Neuer zweiter Faktor aktiv. Alte Codes gelten nicht mehr.'));
   }
   const pick = (key) => {
     setTheme(key);
     ls.set('crm-theme', key);
     applyTheme(key);
   };
-  return html`<${Sheet} title="Einstellungen" onClose=${() => back('#/heute')}>
+  return html`<${Sheet} title=${tr('Einstellungen')} onClose=${() => back('#/heute')}>
     <section class="form">
-      <div class="field"><span>Farbschema</span>
+      <${SpracheSettings} />
+      <div class="field"><span>${tr('Farbschema')}</span>
         <div class="themes">
           ${THEMES.map(([key, name, s1, s2]) => html`<button type="button" key=${name}
             class=${'theme-opt' + (theme === key ? ' on' : '')} onClick=${() => pick(key)}>
             <span class="swatch" style=${`--s1:${s1};--s2:${s2}`}></span>${name}</button>`)}
         </div>
-        <p class="muted small">Gilt für dieses Gerät.</p>
+        <p class="muted small">${tr('Gilt für dieses Gerät.')}</p>
       </div>
-      <div class="field"><span>Claude</span>
-        <p class="small">${claude?.verbunden ? 'Mit dem CRM verbunden.' : claude?.freigabe ? 'Verbindung getrennt, einmal neu verbinden.' : 'Noch nicht mit dem CRM verbunden.'}</p>
-        <div class="form-actions"><a class="btn" href="#/claude"><${Icon} n="spark" />${claude?.verbunden ? 'Claude und CRM' : 'Claude verbinden'}</a></div>
+      <div class="field"><span>${tr('Claude')}</span>
+        <p class="small">${claude?.verbunden ? tr('Mit dem CRM verbunden.') : claude?.freigabe ? tr('Verbindung getrennt, einmal neu verbinden.') : tr('Noch nicht mit dem CRM verbunden.')}</p>
+        <div class="form-actions"><a class="btn" href="#/claude"><${Icon} n="spark" />${claude?.verbunden ? tr('Claude und CRM') : tr('Claude verbinden')}</a></div>
       </div>
-      <div class="field"><span>Kacheln der Übersicht</span>
-        <p class="muted small">Jede Kachel hat oben rechts einen Farbpunkt. Antippen öffnet die Farbauswahl, die Farbe gilt für dieses Gerät.</p>
+      <div class="field"><span>${tr('Kacheln der Übersicht')}</span>
+        <p class="muted small">${tr('Jede Kachel hat oben rechts einen Farbpunkt. Antippen öffnet die Farbauswahl, die Farbe gilt für dieses Gerät.')}</p>
         ${ownTiles && html`<div class="form-actions"><button type="button" class="btn" onClick=${() => {
     ls.set('crm-tiles', '{}');
     setOwnTiles(false);
-    actions.notify('Die Kacheln haben wieder ihre Standardfarben.');
-  }}>Kachelfarben zurücksetzen</button></div>`}
+    actions.notify(tr('Die Kacheln haben wieder ihre Standardfarben.'));
+  }}>${tr('Kachelfarben zurücksetzen')}</button></div>`}
       </div>
-      <div class="field"><span>Konto</span>
-        <p class="small">${DEMO ? 'Demo-Modus, Daten nur in diesem Browser' : `Angemeldet als ${session.user?.email || ''}, mit Zwei-Faktor-Anmeldung`}</p>
+      <div class="field"><span>${tr('Konto')}</span>
+        <p class="small">${DEMO ? tr('Demo-Modus, Daten nur in diesem Browser') : tr('Angemeldet als {0}, mit Zwei-Faktor-Anmeldung', { 0: session.user?.email || '' })}</p>
         <div class="form-actions">
-          <button type="button" class="btn" onClick=${onLogout}>${DEMO ? 'Demo zurücksetzen' : 'Abmelden'}</button>
+          <button type="button" class="btn" onClick=${onLogout}>${DEMO ? tr('Demo zurücksetzen') : tr('Abmelden')}</button>
         </div>
       </div>
       <${InstallSettings} />
@@ -1557,13 +1593,13 @@ function SettingsSheet({ onLogout }) {
       ${!isGuest && html`<${KalenderSettings} />`}
       ${!isGuest && html`<${TerminLinkSettings} />`}
       ${!isGuest && html`<${ProjekteSettings} />`}
-      <div class="field"><span>Zwei-Faktor</span>
+      <div class="field"><span>${tr('Zwei-Faktor')}</span>
         ${newFactor ? html`
-          <p class="muted small">Neuen Faktor einrichten. Bis du den ersten Code bestätigst, gilt der bisherige weiter.</p>
+          <p class="muted small">${tr('Neuen Faktor einrichten. Bis du den ersten Code bestätigst, gilt der bisherige weiter.')}</p>
           <${MfaSetup} onDone=${factorDone} />
-          <div class="form-actions"><button type="button" class="btn link sm" onClick=${() => setNewFactor(false)}>Abbrechen</button></div>`
-        : html`<p class="muted small">Für einen anderen Passwort-Manager, ein neues Handy oder wenn der alte Code weg ist.</p>
-          <div class="form-actions"><button type="button" class="btn" onClick=${() => setNewFactor(true)}>Zweiten Faktor neu einrichten</button></div>`}
+          <div class="form-actions"><button type="button" class="btn link sm" onClick=${() => setNewFactor(false)}>${tr('Abbrechen')}</button></div>`
+        : html`<p class="muted small">${tr('Für einen anderen Passwort-Manager, ein neues Handy oder wenn der alte Code weg ist.')}</p>
+          <div class="form-actions"><button type="button" class="btn" onClick=${() => setNewFactor(true)}>${tr('Zweiten Faktor neu einrichten')}</button></div>`}
       </div>
     </section>
   <//>`;
@@ -1621,10 +1657,10 @@ function GoogleAccounts() {
     // Zurück von der Google-Anmeldung
     const g = route.query.get('google');
     const senden = route.query.get('senden');
-    if (g === 'verbunden' && senden === 'ja') actions.notify(`${route.query.get('info')} ist verbunden und darf senden.`);
-    else if (g === 'verbunden' && senden === 'fehlt') actions.notify(`${route.query.get('info')} ist verbunden, aber bei Google wurde das Senderecht nicht erteilt.`);
-    else if (g === 'verbunden') actions.notify(`${route.query.get('info')} ist verbunden. Mails und Termine kommen in den nächsten Minuten.`);
-    if (g === 'fehler') actions.fail(new Error(route.query.get('info') || 'Verbinden hat nicht geklappt.'));
+    if (g === 'verbunden' && senden === 'ja') actions.notify(tr('{0} ist verbunden und darf senden.', { 0: route.query.get('info') }));
+    else if (g === 'verbunden' && senden === 'fehlt') actions.notify(tr('{0} ist verbunden, aber bei Google wurde das Senderecht nicht erteilt.', { 0: route.query.get('info') }));
+    else if (g === 'verbunden') actions.notify(tr('{0} ist verbunden. Mails und Termine kommen in den nächsten Minuten.', { 0: route.query.get('info') }));
+    if (g === 'fehler') actions.fail(new Error(route.query.get('info') || tr('Verbinden hat nicht geklappt.')));
   }, []);
 
   async function connect() {
@@ -1639,46 +1675,44 @@ function GoogleAccounts() {
       const url = await db.googleStart(addr, senden);
       const kopiert = await navigator.clipboard.writeText(url).then(() => true).catch(() => false);
       setLink({ url, address: addr, zweck, kid, kopiert });
-      if (kopiert) actions.notify('Link kopiert. Er gilt 15 Minuten.');
+      if (kopiert) actions.notify(tr('Link kopiert. Er gilt 15 Minuten.'));
     } catch (e) { actions.fail(e); } finally { setBusy(false); }
   }
   const linkBlock = link && html`<div class="google-link" ref=${linkRef}>
-    <label class="field"><span>Link für ${link.address}, 15 Minuten gültig${link.kopiert ? ', schon kopiert' : ''}</span>
+    <label class="field"><span>${tr('Link für')} ${link.address}${tr(', 15 Minuten gültig')}${link.kopiert ? tr(', schon kopiert') : ''}</span>
       <input readonly value=${link.url} onFocus=${(e) => e.target.select()} /></label>
-    <p class="muted small">In Chrome ein Inkognito-Fenster öffnen (Strg+Umschalt+N), den Link einfügen, mit diesem Postfach anmelden und zustimmen.
-      Danach kann das Fenster zu, auch wenn es die CRM-Anmeldung zeigt. Hier erscheint das Konto dann von selbst.</p>
-    ${link.zweck === 'senden' && html`<p class="muted small">Bei Google steht dann zusätzlich, dass das CRM in deinem Namen Mails senden und Termine in deinen Kalendern ändern darf.
-      Verschickt wird trotzdem nur, was du hier selbst abschickst. Claude kann nicht senden.</p>`}
-    ${link.zweck === 'lesen' && html`<p class="muted small">Danach hat das CRM für dieses Postfach wieder nur Leserechte.</p>`}
+    <p class="muted small">${tr('In Chrome ein Inkognito-Fenster öffnen (Strg+Umschalt+N), den Link einfügen, mit diesem Postfach anmelden und zustimmen. Danach kann das Fenster zu, auch wenn es die CRM-Anmeldung zeigt. Hier erscheint das Konto dann von selbst.')}</p>
+    ${link.zweck === 'senden' && html`<p class="muted small">${tr('Bei Google steht dann zusätzlich, dass das CRM in deinem Namen Mails senden und Termine in deinen Kalendern ändern darf. Verschickt wird trotzdem nur, was du hier selbst abschickst. Claude kann nicht senden.')}</p>`}
+    ${link.zweck === 'lesen' && html`<p class="muted small">${tr('Danach hat das CRM für dieses Postfach wieder nur Leserechte.')}</p>`}
   </div>`;
   async function syncNow() {
     setBusy(true);
-    try { await db.googleSync(); await load(); actions.notify('Abgeglichen.'); } catch (e) { actions.fail(e); } finally { setBusy(false); }
+    try { await db.googleSync(); await load(); actions.notify(tr('Abgeglichen.')); } catch (e) { actions.fail(e); } finally { setBusy(false); }
   }
   async function disconnect(k) {
-    if (!confirm(`${k.address} trennen? Bisherige Mails und Termine bleiben im CRM, neue kommen nicht mehr dazu.`)) return;
+    if (!confirm(tr('{address} trennen? Bisherige Mails und Termine bleiben im CRM, neue kommen nicht mehr dazu.', { address: k.address }))) return;
     try { await db.rpc('google_konto_trennen', { kid: k.id }); await load(); } catch (e) { actions.fail(e); }
   }
 
-  return html`<div class="field"><span>Postfach und Kalender</span>
-    ${list === null ? html`<p class="muted small">Lädt …</p>` : list.map((k) => html`<div key=${k.id}><div class="google-acc">
+  return html`<div class="field"><span>${tr('Postfach und Kalender')}</span>
+    ${list === null ? html`<p class="muted small">${tr('Lädt …')}</p>` : list.map((k) => html`<div key=${k.id}><div class="google-acc">
       <div><strong>${k.address}</strong>
-        <div class="muted small">${k.status === 'fehler' ? `Fehler: ${k.fehler}`
-          : k.letzter_lauf ? `${k.mails} Mails, ${k.termine} Termine, zuletzt ${relDate(k.letzter_lauf)}` : 'Wird gleich zum ersten Mal abgeglichen.'}</div>
-        <div class="muted small">${k.darf_senden && k.darf_termine ? 'Kann senden und Termine anlegen' : k.darf_senden ? 'Kann senden' : 'Nur lesen'}</div></div>
+        <div class="muted small">${k.status === 'fehler' ? tr('Fehler: {fehler}', { fehler: k.fehler })
+          : k.letzter_lauf ? tr('{mails} Mails, {termine} Termine, zuletzt {2}', { mails: k.mails, termine: k.termine, 2: relDate(k.letzter_lauf) }) : tr('Wird gleich zum ersten Mal abgeglichen.')}</div>
+        <div class="muted small">${k.darf_senden && k.darf_termine ? tr('Kann senden und Termine anlegen') : k.darf_senden ? tr('Kann senden') : tr('Nur lesen')}</div></div>
       <div class="google-acc-actions">
-        ${!(k.darf_senden && k.darf_termine) && html`<button type="button" class="btn xs" disabled=${busy} onClick=${() => incognito(k.address, true, 'senden', k.id)}>${k.darf_senden ? 'Termine freischalten' : 'Senden und Termine freischalten'}</button>`}
-        ${k.darf_senden && html`<button type="button" class="btn ghost xs" disabled=${busy} onClick=${() => incognito(k.address, false, 'lesen', k.id)}>Nur noch lesen</button>`}
-        <button type="button" class="btn ghost xs danger" onClick=${() => disconnect(k)}>Trennen</button>
+        ${!(k.darf_senden && k.darf_termine) && html`<button type="button" class="btn xs" disabled=${busy} onClick=${() => incognito(k.address, true, 'senden', k.id)}>${k.darf_senden ? tr('Termine freischalten') : tr('Senden und Termine freischalten')}</button>`}
+        ${k.darf_senden && html`<button type="button" class="btn ghost xs" disabled=${busy} onClick=${() => incognito(k.address, false, 'lesen', k.id)}>${tr('Nur noch lesen')}</button>`}
+        <button type="button" class="btn ghost xs danger" onClick=${() => disconnect(k)}>${tr('Trennen')}</button>
       </div>
     </div>${link?.kid === k.id && linkBlock}<${WeitereKalender} konto=${k} onChange=${load} /></div>`)}
-    <p class="muted small">Verbinde dein Google-Konto, dann holt das CRM alle paar Minuten deine Mails (ohne Newsletter) und Termine, auch wenn kein Rechner läuft. Nur du siehst sie.</p>
-    <label class="field"><span>Google-Adresse</span>
+    <p class="muted small">${tr('Verbinde dein Google-Konto, dann holt das CRM alle paar Minuten deine Mails (ohne Newsletter) und Termine, auch wenn kein Rechner läuft. Nur du siehst sie.')}</p>
+    <label class="field"><span>${tr('Google-Adresse')}</span>
       <input type="email" value=${address} onInput=${(e) => setAddress(e.target.value)} /></label>
     <div class="form-actions">
-      <button type="button" class="btn primary" disabled=${busy || !address.includes('@')} onClick=${connect}>Mit Google verbinden</button>
-      <button type="button" class="btn" disabled=${busy || !address.includes('@')} onClick=${() => incognito()}>Link fürs Inkognito-Fenster</button>
-      ${list?.length > 0 && html`<button type="button" class="btn" disabled=${busy} onClick=${syncNow}>Jetzt abgleichen</button>`}
+      <button type="button" class="btn primary" disabled=${busy || !address.includes('@')} onClick=${connect}>${tr('Mit Google verbinden')}</button>
+      <button type="button" class="btn" disabled=${busy || !address.includes('@')} onClick=${() => incognito()}>${tr('Link fürs Inkognito-Fenster')}</button>
+      ${list?.length > 0 && html`<button type="button" class="btn" disabled=${busy} onClick=${syncNow}>${tr('Jetzt abgleichen')}</button>`}
     </div>
     ${link && !link.kid && linkBlock}
   </div>`;
@@ -1697,16 +1731,16 @@ function WeitereKalender({ konto, onChange }) {
   const ist = (c) => an.has(String(c.id).toLowerCase());
   async function umschalten(c) {
     const ein = !ist(c);
-    if (!ein && !confirm(`„${c.name}“ ausschalten? Die Termine daraus verschwinden aus dem CRM, in Google bleibt alles.`)) return;
+    if (!ein && !confirm(tr('„{name}“ ausschalten? Die Termine daraus verschwinden aus dem CRM, in Google bleibt alles.', { name: c.name }))) return;
     setBusy(c.id);
     try {
       await db.rpc('kalender_abo', { p_kid: konto.id, p_kalender: c.id, p_an: ein });
       await onChange();
       await actions.load();
       if (ein) {
-        actions.notify(`„${c.name}“ ist eingeschaltet. Die Termine kommen in den nächsten Minuten.`);
+        actions.notify(tr('„{name}“ ist eingeschaltet. Die Termine kommen in den nächsten Minuten.', { name: c.name }));
         db.googleSync().then(() => actions.load()).catch(() => {});
-      } else actions.notify(`„${c.name}“ ist ausgeschaltet.`);
+      } else actions.notify(tr('„{name}“ ist ausgeschaltet.', { name: c.name }));
     } catch (e) { actions.fail(e); } finally { setBusy(null); }
   }
   const abonnieren = () => {
@@ -1714,24 +1748,22 @@ function WeitereKalender({ konto, onChange }) {
     window.open(url, '_blank', 'noopener');
   };
   return html`<details class="weitere-kal">
-    <summary>Weitere Kalender${liste.length ? ` (${liste.filter(ist).length} von ${liste.length} eingeschaltet)` : ''}</summary>
-    ${konto.kalender == null ? html`<p class="muted small">Die Liste kommt mit dem nächsten Abgleich, spätestens in ein paar Minuten.</p>`
-    : liste.length === 0 ? html`<p class="muted small">In diesem Google-Konto ist kein Kalender von Kolleginnen oder Kollegen abonniert.</p>`
+    <summary>${tr('Weitere Kalender')}${liste.length ? tr(' ({0} von {n} eingeschaltet)', { 0: liste.filter(ist).length, n: liste.length }) : ''}</summary>
+    ${konto.kalender == null ? html`<p class="muted small">${tr('Die Liste kommt mit dem nächsten Abgleich, spätestens in ein paar Minuten.')}</p>`
+    : liste.length === 0 ? html`<p class="muted small">${tr('In diesem Google-Konto ist kein Kalender von Kolleginnen oder Kollegen abonniert.')}</p>`
       : html`<div class="chips">${liste.map((c) => html`<button type="button" key=${c.id}
           class=${'chip toggle cal' + (ist(c) ? ' on' : '')} style=${`--cc:${c.farbe || '#a9b4ae'}`}
           disabled=${busy === c.id || c.rolle === 'freeBusyReader'} onClick=${() => umschalten(c)}
-          title=${c.rolle === 'freeBusyReader' ? 'Nur frei oder belegt freigegeben, Termine lassen sich nicht abgleichen' : c.id}>
-          <span class="dot"></span>${c.name}${c.rolle === 'freeBusyReader' ? ' (nur frei/belegt)' : ''}</button>`)}</div>
-        <p class="muted small">Eingeschaltete Kalender gleicht das CRM ab wie deine eigenen. Ausschalten nimmt ihre Termine wieder heraus.</p>`}
-    <label class="field"><span>Kalender abonnieren</span>
+          title=${c.rolle === 'freeBusyReader' ? tr('Nur frei oder belegt freigegeben, Termine lassen sich nicht abgleichen') : c.id}>
+          <span class="dot"></span>${c.name}${c.rolle === 'freeBusyReader' ? tr(' (nur frei/belegt)') : ''}</button>`)}</div>
+        <p class="muted small">${tr('Eingeschaltete Kalender gleicht das CRM ab wie deine eigenen. Ausschalten nimmt ihre Termine wieder heraus.')}</p>`}
+    <label class="field"><span>${tr('Kalender abonnieren')}</span>
       <div class="abo-row">
-        <input type="email" placeholder="adresse@firma.de" value=${adresse} onInput=${(e) => setAdresse(e.target.value)}
+        <input type="email" placeholder=${tr('adresse@firma.de')} value=${adresse} onInput=${(e) => setAdresse(e.target.value)}
           onKeyDown=${(e) => { if (e.key === 'Enter' && adresse.includes('@')) { e.preventDefault(); abonnieren(); } }} />
-        <button type="button" class="btn sm" disabled=${!adresse.includes('@')} onClick=${abonnieren}>In Google öffnen</button>
+        <button type="button" class="btn sm" disabled=${!adresse.includes('@')} onClick=${abonnieren}>${tr('In Google öffnen')}</button>
       </div></label>
-    <p class="muted small">Google Kalender öffnet sich im Konto ${konto.address} und fügt den Kalender hinzu. Darfst du ihn noch nicht sehen,
-      bittet Google den Besitzer um Zugriff. Danach erscheint er hier beim nächsten Abgleich. Kalender von Kolleginnen und Kollegen
-      schaltest du dann oben ein, Kalender anderer Firmen kommen von selbst.</p>
+    <p class="muted small">${tr('Google Kalender öffnet sich im Konto')} ${konto.address} ${tr('und fügt den Kalender hinzu. Darfst du ihn noch nicht sehen, bittet Google den Besitzer um Zugriff. Danach erscheint er hier beim nächsten Abgleich. Kalender von Kolleginnen und Kollegen schaltest du dann oben ein, Kalender anderer Firmen kommen von selbst.')}</p>
   </details>`;
 }
 
@@ -1784,20 +1816,20 @@ function GlobalSearch() {
     cards.filter((c) => matches(t, c.title, c.labels || [], idx.person.get(c.person_id)?.name, idx.org.get(c.org_id)?.name))
       .sort((a, b) => done(a) - done(b) || byUpdatedDesc(a, b)).slice(0, 6)
       .forEach((c) => out.push({ key: 'c' + c.id, icon: 'board', label: c.title, href: `#/karte/${c.id}`,
-        sub: [idx.project.get(c.project_id)?.name, idx.stage.get(c.stage_id)?.name, c.archived ? 'archiviert' : ''].filter(Boolean).join(' · ') }));
+        sub: [idx.project.get(c.project_id)?.name, stageLabel(idx.stage.get(c.stage_id)?.name), c.archived ? tr('archiviert') : ''].filter(Boolean).join(' · ') }));
     persons.filter((p) => matches(t, p.name, p.emails, p.phones, idx.org.get(p.org_id)?.name)).sort(byUpdatedDesc).slice(0, 5)
       .forEach((p) => out.push({ key: 'p' + p.id, icon: 'person', label: p.name, href: `#/kontakt/${p.id}`,
         sub: [idx.org.get(p.org_id)?.name, p.emails?.[0]].filter(Boolean).join(' · ') }));
     organizations.filter((o) => matches(t, o.name, o.website)).sort(byUpdatedDesc).slice(0, 4)
-      .forEach((o) => out.push({ key: 'o' + o.id, icon: 'building', label: o.name, href: `#/firma/${o.id}`, sub: o.website || 'Firma' }));
+      .forEach((o) => out.push({ key: 'o' + o.id, icon: 'building', label: o.name, href: `#/firma/${o.id}`, sub: o.website || tr('Firma') }));
     meetings.filter((m) => matches(t, m.title)).sort(byHeldDesc).slice(0, 3)
       .forEach((m) => out.push({ key: 'm' + m.id, icon: 'mic', label: m.title, href: `#/meeting/${m.id}`,
         sub: [shortDate(m.held_at), idx.project.get(m.project_id)?.name].filter(Boolean).join(' · ') }));
     return out;
   }, [t, cards, persons, organizations, meetings, idx]);
   const options = t ? [...hits,
-    ...(ziel ? [{ key: 'neu', icon: 'plus', act: true, label: `„${t}“ als Deal anlegen`, sub: `in ${ziel.name}, Spalte To-Dos` }] : []),
-    { key: 'mail', icon: 'mail', act: true, label: `„${t}“ in den Mails suchen`, sub: 'öffnet das Postfach mit diesem Suchbegriff' }] : [];
+    ...(ziel ? [{ key: 'neu', icon: 'plus', act: true, label: tr('„{t}“ als Deal anlegen', { t }), sub: tr('in {name}, Spalte To-Dos', { name: ziel.name }) }] : []),
+    { key: 'mail', icon: 'mail', act: true, label: tr('„{t}“ in den Mails suchen', { t }), sub: tr('öffnet das Postfach mit diesem Suchbegriff') }] : [];
   const close = () => { setQ(''); setOpen(false); setActive(0); ref.current?.blur(); setMobilAuf(false); };
   async function pick(o) {
     if (!o) return;
@@ -1809,7 +1841,7 @@ function GlobalSearch() {
       close();
       try {
         const card = await actions.save('cards', { title, project_id: ziel.id, stage_id: stage.id });
-        actions.notify(`„${title}“ in ${ziel.name} angelegt.`, () => actions.remove('cards', card.id));
+        actions.notify(tr('„{title}“ in {name} angelegt.', { title, name: ziel.name }), () => actions.remove('cards', card.id));
       } catch { /* Meldung kommt über fail */ }
       return;
     }
@@ -1829,19 +1861,19 @@ function GlobalSearch() {
     else if (e.key === 'Escape') { e.stopPropagation(); if (q) { setQ(''); setActive(0); } else close(); }
   }
   if (isMobile && !mobilAuf) {
-    return html`<button type="button" class="icon-btn gsearch-lupe" aria-label="Suchen" title="Suchen"
+    return html`<button type="button" class="icon-btn gsearch-lupe" aria-label=${tr('Suchen')} title=${tr('Suchen')}
       onClick=${() => setMobilAuf(true)}><${Icon} n="search" /></button>`;
   }
   return html`<div class=${'gsearch' + (isMobile ? ' mobil-auf' : '')} role="search">
-    ${isMobile && html`<button type="button" class="btn link sm gsearch-zu" onMouseDown=${(e) => e.preventDefault()} onClick=${mobilZu}>Abbrechen</button>`}
+    ${isMobile && html`<button type="button" class="btn link sm gsearch-zu" onMouseDown=${(e) => e.preventDefault()} onClick=${mobilZu}>${tr('Abbrechen')}</button>`}
     <label class="search"><${Icon} n="search" />
-      <input ref=${ref} type="search" value=${q} placeholder="Suchen oder neuer Deal" autocomplete="off" aria-label="Im CRM suchen"
-        title="Suchen in Deals, Kontakten, Firmen und Meetings (Strg+K)"
+      <input ref=${ref} type="search" value=${q} placeholder=${tr('Suchen oder neuer Deal')} autocomplete="off" aria-label=${tr('Im CRM suchen')}
+        title=${tr('Suchen in Deals, Kontakten, Firmen und Meetings (Strg+K)')}
         onInput=${(e) => { setQ(e.target.value); setOpen(true); setActive(0); }} onFocus=${() => setOpen(true)}
         onBlur=${() => setTimeout(() => setOpen(false), 150)} onKeyDown=${onKey} /></label>
     ${open && t && html`<ul class="gsearch-list" role="listbox">
-      ${t.length >= 2 && !hits.length && html`<li class="gs-hint" aria-disabled="true">Nichts gefunden in Deals, Kontakten, Firmen und Meetings.</li>`}
-      ${t.length < 2 && html`<li class="gs-hint" aria-disabled="true">Ab zwei Zeichen wird gesucht.</li>`}
+      ${t.length >= 2 && !hits.length && html`<li class="gs-hint" aria-disabled="true">${tr('Nichts gefunden in Deals, Kontakten, Firmen und Meetings.')}</li>`}
+      ${t.length < 2 && html`<li class="gs-hint" aria-disabled="true">${tr('Ab zwei Zeichen wird gesucht.')}</li>`}
       ${options.map((o, i) => html`<li key=${o.key} role="option" class=${(i === active ? 'on' : '') + (o.act ? ' gs-act' : '')}
           onMouseDown=${(e) => { e.preventDefault(); pick(o); }} onMouseEnter=${() => setActive(i)}>
         <span class="gs-ico"><${Icon} n=${o.icon} /></span>
@@ -1852,17 +1884,17 @@ function GlobalSearch() {
 }
 
 function SortToggle({ value, onChange }) {
-  return html`<div class="seg small" role="group" aria-label="Sortierung">
-    <button class=${'seg-btn' + (value === 'neu' ? ' on' : '')} onClick=${() => onChange('neu')}>Neueste</button>
+  return html`<div class="seg small" role="group" aria-label=${tr('Sortierung')}>
+    <button class=${'seg-btn' + (value === 'neu' ? ' on' : '')} onClick=${() => onChange('neu')}>${tr('Neueste')}</button>
     <button class=${'seg-btn' + (value === 'az' ? ' on' : '')} onClick=${() => onChange('az')}>A–Z</button>
   </div>`;
 }
 
 function LabelFilter({ labels, value, onChange, suggestN }) {
   return html`<div class="label-filter">
-    <button class=${'chip toggle' + (!value ? ' on' : '')} onClick=${() => onChange('')}>Alle</button>
+    <button class=${'chip toggle' + (!value ? ' on' : '')} onClick=${() => onChange('')}>${tr('Alle')}</button>
     ${suggestN > 0 && html`<button class=${'chip toggle dashed' + (value === SUGGEST ? ' on' : '')}
-      onClick=${() => onChange(value === SUGGEST ? '' : SUGGEST)}>Vorschlag offen<span class="chip-n">${suggestN}</span></button>`}
+      onClick=${() => onChange(value === SUGGEST ? '' : SUGGEST)}>${tr('Vorschlag offen')}<span class="chip-n">${suggestN}</span></button>`}
     ${labels.map(([l, n]) => html`<button key=${l} class=${'chip toggle' + (value === l ? ' on' : '')}
       onClick=${() => onChange(value === l ? '' : l)}>${l}<span class="chip-n">${n}</span></button>`)}
   </div>`;
@@ -1878,7 +1910,7 @@ function Fab({ href, label }) {
 }
 
 function NotFound({ what, href }) {
-  return html`<div class="empty-state"><h2>${what} nicht gefunden</h2><a class="btn" href=${href}>Zur Übersicht</a></div>`;
+  return html`<div class="empty-state"><h2>${what} ${tr('nicht gefunden')}</h2><a class="btn" href=${href}>${tr('Zur Übersicht')}</a></div>`;
 }
 
 // Auswahlliste mit Häkchen (z. B. mehrere Zuständige). Bleibt offen, bis man daneben klickt oder Escape drückt.
@@ -1923,8 +1955,8 @@ function Combobox({ items, value, onChange, label, sub, placeholder, onCreate, h
       ${href ? html`<a href=${href(selected)}>${label(selected)}</a>` : html`<span>${label(selected)}</span>`}
       ${s && html`<span class="muted ell">· ${s}</span>`}
       <span class="spacer"></span>
-      <button type="button" class="btn ghost xs" onClick=${() => { setQ(''); setEditing(true); setOpen(true); }}>Ändern</button>
-      <button type="button" class="icon-btn" aria-label="Entfernen" onClick=${() => onChange(null)}><${Icon} n="close" /></button>
+      <button type="button" class="btn ghost xs" onClick=${() => { setQ(''); setEditing(true); setOpen(true); }}>${tr('Ändern')}</button>
+      <button type="button" class="icon-btn" aria-label=${tr('Entfernen')} onClick=${() => onChange(null)}><${Icon} n="close" /></button>
     </div>`;
   }
 
@@ -1952,7 +1984,7 @@ function Combobox({ items, value, onChange, label, sub, placeholder, onCreate, h
       ${options.map((o, i) => html`<li key=${o.create ? 'neu' : o.id} class=${i === active ? 'on' : ''}
           onMouseDown=${(e) => { e.preventDefault(); pick(o); }}>
         ${o.create
-    ? html`<span class="combo-new">+ „${q.trim()}“ neu anlegen</span>`
+    ? html`<span class="combo-new">+ „${q.trim()}${tr('“ neu anlegen')}</span>`
     : html`<span>${label(o.item)}</span>${sub && sub(o.item) && html`<span class="muted"> · ${sub(o.item)}</span>`}`}
       </li>`)}
     </ul>`}
@@ -1964,10 +1996,10 @@ function MultiField({ label, type, values, onChange }) {
   return html`<div class="field"><span>${label}</span>
     ${values.map((v, i) => html`<div class="multi-row" key=${i}>
       <input type=${type} value=${v} onInput=${(e) => setAt(i, e.target.value)} />
-      ${values.length > 1 && html`<button type="button" class="icon-btn" aria-label="Entfernen"
+      ${values.length > 1 && html`<button type="button" class="icon-btn" aria-label=${tr('Entfernen')}
         onClick=${() => onChange(values.filter((_, j) => j !== i))}><${Icon} n="close" /></button>`}
     </div>`)}
-    <button type="button" class="btn link sm" onClick=${() => onChange([...values, ''])}>+ weitere</button>
+    <button type="button" class="btn link sm" onClick=${() => onChange([...values, ''])}>${tr('+ weitere')}</button>
   </div>`;
 }
 
@@ -2009,22 +2041,22 @@ function InlineLabels({ value, onChange }) {
     else if (e.key === 'Escape') { e.stopPropagation(); close(); }
   }
   return html`<div class="chips inline-labels">
-    ${value.map((l) => html`<span class="chip" key=${l}>${l}<button type="button" class="chip-x" title=${`„${l}“ entfernen`}
-      aria-label=${`Label ${l} entfernen`} onClick=${() => onChange(value.filter((x) => x !== l))}>×</button></span>`)}
+    ${value.map((l) => html`<span class="chip" key=${l}>${l}<button type="button" class="chip-x" title=${tr('„{l}“ entfernen', { l })}
+      aria-label=${tr('Label {l} entfernen', { l })} onClick=${() => onChange(value.filter((x) => x !== l))}>×</button></span>`)}
     ${adding ? html`<div class="combo label-combo">
-        <input ref=${inputRef} class="chip-input" value=${q} placeholder="Label suchen oder neu" autocomplete="off" aria-label="Label"
+        <input ref=${inputRef} class="chip-input" value=${q} placeholder=${tr('Label suchen oder neu')} autocomplete="off" aria-label=${tr('Label')}
           onInput=${(e) => { setQ(e.target.value); setActive(e.target.value.trim() ? 0 : -1); }}
           onBlur=${() => setTimeout(() => { if (inputRef.current && document.activeElement !== inputRef.current) typed(); }, 150)}
           onKeyDown=${onKey} />
         <ul class="combo-list" role="listbox">
-          ${!t && html`<li class="combo-hint" aria-disabled="true">Neues Label: einfach eintippen</li>`}
+          ${!t && html`<li class="combo-hint" aria-disabled="true">${tr('Neues Label: einfach eintippen')}</li>`}
           ${options.map((o, i) => html`<li key=${(o.create ? '+' : '') + o.label} role="option" class=${i === active ? 'on' : ''}
               onMouseDown=${(e) => { e.preventDefault(); pick(o.label); }}>
-            ${o.create ? html`<span class="combo-new">+ „${o.label}“ als neues Label anlegen</span>` : o.label}</li>`)}
-          ${t && !options.length && html`<li class="combo-hint" aria-disabled="true">„${exact}“ ist schon vergeben</li>`}
+            ${o.create ? html`<span class="combo-new">+ „${o.label}${tr('“ als neues Label anlegen')}</span>` : o.label}</li>`)}
+          ${t && !options.length && html`<li class="combo-hint" aria-disabled="true">„${exact}${tr('“ ist schon vergeben')}</li>`}
         </ul>
       </div>`
-    : html`<button type="button" class="chip dashed label-add" onClick=${() => setAdding(true)}>+ Label</button>`}
+    : html`<button type="button" class="chip dashed label-add" onClick=${() => setAdding(true)}>${tr('+ Label')}</button>`}
   </div>`;
 }
 
@@ -2040,7 +2072,7 @@ function LabelPicker({ all, value, onChange }) {
   return html`<div class="label-picker">
     ${options.map((l) => html`<button type="button" key=${l} class=${'chip toggle' + (value.includes(l) ? ' on' : '')}
       onClick=${() => toggle(l)}>${l}</button>`)}
-    <input class="chip-input" placeholder="+ Label" value=${q} onInput=${(e) => setQ(e.target.value)}
+    <input class="chip-input" placeholder=${tr('+ Label')} value=${q} onInput=${(e) => setQ(e.target.value)}
       onKeyDown=${(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }} onBlur=${add} />
   </div>`;
 }
@@ -2074,8 +2106,8 @@ function ContactActions({ phones = [], emails = [], website }) {
   return html`<div class="contact-actions">
     ${phones.map((ph) => html`<span class="btn-group" key=${'t' + ph}>
       ${telHref(ph) ? html`<a class="btn" href=${telHref(ph)}><${Icon} n="phone" />${ph}</a>`
-    : html`<span class="btn static" title="Nicht wählbar, bitte die Nummer prüfen"><${Icon} n="phone" />${ph}</span>`}
-      ${waNumber(ph) && html`<a class="btn" href=${'https://wa.me/' + waNumber(ph)} target="_blank" rel="noopener" title="WhatsApp" aria-label="WhatsApp"><${Icon} n="chat" /></a>`}
+    : html`<span class="btn static" title=${tr('Nicht wählbar, bitte die Nummer prüfen')}><${Icon} n="phone" />${ph}</span>`}
+      ${waNumber(ph) && html`<a class="btn" href=${'https://wa.me/' + waNumber(ph)} target="_blank" rel="noopener" title=${tr('WhatsApp')} aria-label=${tr('WhatsApp')}><${Icon} n="chat" /></a>`}
     </span>`)}
     ${emails.map((m) => html`<a class="btn" key=${'m' + m} href=${kannSenden ? `#/mail/neu?an=${encodeURIComponent(m)}` : 'mailto:' + m}><${Icon} n="mail" />${m}</a>`)}
     ${website && html`<a class="btn" href=${safeUrl(website)} target="_blank" rel="noopener"><${Icon} n="link" />${website.replace(/^https?:\/\//, '').replace(/\/$/, '')}</a>`}
@@ -2104,8 +2136,8 @@ function Tile({ id, title, cls = '', children }) {
   }
   // Der Griff links im Kopf verschiebt die Kachel (Übersicht, Ziehen per Maus oder Finger). Mit der Maus geht der ganze Kopf.
   return html`<section class=${'tile colored ' + cls} style=${`--tc:${color}`}>
-    <h2><span class="tile-grip-h" title="Ziehen, um die Kachel zu verschieben" aria-hidden="true">⠿</span>${title}<label class="tile-color" title="Farbe der Kachel ändern">
-      <input type="color" value=${toHex(color)} onInput=${(e) => pick(e.target.value)} aria-label="Farbe der Kachel" /></label></h2>
+    <h2><span class="tile-grip-h" title=${tr('Ziehen, um die Kachel zu verschieben')} aria-hidden="true">⠿</span>${title}<label class="tile-color" title=${tr('Farbe der Kachel ändern')}>
+      <input type="color" value=${toHex(color)} onInput=${(e) => pick(e.target.value)} aria-label=${tr('Farbe der Kachel')} /></label></h2>
     ${children}
   </section>`;
 }
@@ -2113,7 +2145,7 @@ function Tile({ id, title, cls = '', children }) {
 // Wiedervorlagen (21_wiedervorlagen.sql): was fällig ist, aus allen Spalten außer „Erledigt“, was in den
 // nächsten 7 Tagen kommt und was sonst noch auf Antwort wartet. Ersetzt „Warte auf Rückmeldung“.
 // „Wieder in …“ setzt das Datum ab heute neu. Die Zahl des Fälligen steht auch am App-Symbol.
-const FOLLOW_STEPS = [[3, '3 Tagen'], [7, '1 Woche'], [14, '2 Wochen']];
+const FOLLOW_STEPS = [[3, tr('3 Tagen')], [7, tr('1 Woche')], [14, tr('2 Wochen')]];
 
 // Meine offenen Karten: nicht archiviert und mir oder niemandem zugewiesen
 const myOpen = (cards, me) => cards.filter((c) => !c.archived && (assigneesOf(c).length === 0 || assigneesOf(c).includes(me)));
@@ -2154,28 +2186,27 @@ function FollowUpTile({ open }) {
   const [all, setAll] = useState(false);
   const { answered, due, next, waiting } = followUpOf(open, idx);
   const shownWaiting = all ? waiting : waiting.slice(0, 6);
-  const head = [answered.length > 0 && html`<span class="count answer-count">${answered.length} ${answered.length === 1 ? 'Antwort' : 'Antworten'}</span>`,
-    due.length > 0 && html`<span class="count">${due.length} fällig</span>`];
+  const head = [answered.length > 0 && html`<span class="count answer-count">${answered.length === 1 ? tr('1 Antwort') : tr('{n} Antworten', { n: answered.length })}</span>`,
+    due.length > 0 && html`<span class="count">${due.length} ${tr('fällig')}</span>`];
   // Deal-Zeile oder eigene Zeile für eine Aktivität ohne Deal
   const row = (pre) => (e) => (e.card ? html`<${TodoRow} key=${pre + 'c' + e.card.id} card=${e.card} follow />`
     : html`<${AktRow} key=${pre + 'a' + e.akt.id} akt=${e.akt} />`);
   return html`<${Tile} id="wiedervorlagen" cls=${due.length || answered.length ? 'has-due' : ''}
-      title=${html`Wiedervorlagen ${head}`}>
-    ${answered.length > 0 && html`<div class="todo-group"><h3 class="group-answer">Antwort da <span class="count">${answered.length}</span></h3>
-      <p class="group-hint">Hier hat der Kontakt geschrieben, seit du den Deal zuletzt geändert hast.</p>
+      title=${html`${tr('Wiedervorlagen')} ${head}`}>
+    ${answered.length > 0 && html`<div class="todo-group"><h3 class="group-answer">${tr('Antwort da')} <span class="count">${answered.length}</span></h3>
+      <p class="group-hint">${tr('Hier hat der Kontakt geschrieben, seit du den Deal zuletzt geändert hast.')}</p>
       ${answered.map((c) => html`<${TodoRow} key=${'a' + c.id} card=${c} follow answer=${idx.answerOf.get(c.id)} />`)}</div>`}
-    ${due.length > 0 && html`<div class="todo-group"><h3 class="group-late">Fällig <span class="count">${due.length}</span></h3>
-      <p class="group-hint">Wiedervorlagen, die heute oder schon früher dran waren.</p>
+    ${due.length > 0 && html`<div class="todo-group"><h3 class="group-late">${tr('Fällig')} <span class="count">${due.length}</span></h3>
+      <p class="group-hint">${tr('Wiedervorlagen, die heute oder schon früher dran waren.')}</p>
       ${due.map(row('f'))}</div>`}
-    ${next.length > 0 && html`<div class="todo-group"><h3 class="group-normal">Nächste 7 Tage <span class="count">${next.length}</span></h3>
-      <p class="group-hint">Diese Wiedervorlagen kommen in der nächsten Woche.</p>
+    ${next.length > 0 && html`<div class="todo-group"><h3 class="group-normal">${tr('Nächste 7 Tage')} <span class="count">${next.length}</span></h3>
+      <p class="group-hint">${tr('Diese Wiedervorlagen kommen in der nächsten Woche.')}</p>
       ${next.map(row('n'))}</div>`}
-    ${waiting.length > 0 && html`<div class="todo-group"><h3 class="group-normal">Wartet auf Antwort <span class="count">${waiting.length}</span></h3>
-      <p class="group-hint">Deals in „Feedback von Anderen“, für die in den nächsten sieben Tagen keine Wiedervorlage ansteht.</p>
+    ${waiting.length > 0 && html`<div class="todo-group"><h3 class="group-normal">${tr('Wartet auf Antwort')} <span class="count">${waiting.length}</span></h3>
+      <p class="group-hint">${tr('Deals in „Feedback von Anderen“, für die in den nächsten sieben Tagen keine Wiedervorlage ansteht.')}</p>
       ${shownWaiting.map((c) => html`<${TodoRow} key=${'w' + c.id} card=${c} waiting />`)}
-      ${waiting.length > 6 && html`<button class="btn link sm" onClick=${() => setAll(!all)}>${all ? 'Weniger anzeigen' : `Alle ${waiting.length} anzeigen`}</button>`}</div>`}
-    ${!answered.length && !due.length && !next.length && !waiting.length && html`<p class="muted small">Nichts zum Nachhaken. Leg im Deal oder beim
-      Kontakt eine Aktivität an oder schieb einen Deal nach „Feedback von Anderen“, dann kommt er hier rechtzeitig wieder hoch.</p>`}
+      ${waiting.length > 6 && html`<button class="btn link sm" onClick=${() => setAll(!all)}>${all ? tr('Weniger anzeigen') : tr('Alle {n} anzeigen', { n: waiting.length })}</button>`}</div>`}
+    ${!answered.length && !due.length && !next.length && !waiting.length && html`<p class="muted small">${tr('Nichts zum Nachhaken. Leg im Deal oder beim Kontakt eine Aktivität an oder schieb einen Deal nach „Feedback von Anderen“, dann kommt er hier rechtzeitig wieder hoch.')}</p>`}
   <//>`;
 }
 
@@ -2191,11 +2222,11 @@ function AktRow({ akt }) {
   return html`<div class="todo akt-todo" role="link" tabindex="0" onClick=${() => href && go(href)}
       onKeyDown=${(e) => { if (e.key === 'Enter' && href) go(href); }}>
     <button class="check" type="button" onClick=${(e) => { e.stopPropagation(); actions.aktErledigt(akt); }}
-      aria-label="Aktivität erledigt" title="Aktivität erledigt"><${Icon} n="check" /></button>
+      aria-label=${tr('Aktivität erledigt')} title=${tr('Aktivität erledigt')}><${Icon} n="check" /></button>
     <div class="todo-main">
       <div class="todo-title"><span class="akt-ico"><${Icon} n=${AKT[akt.art]?.icon || 'bell'} /></span>${aktName(akt)}</div>
       <div class="todo-meta"><span>${meta}</span>${di && html`<span class="badges"><span class=${'due ' + di.cls}>${di.label}${aktZeit(akt) ? ` ${aktZeit(akt)}` : ''}</span></span>`}</div>
-      <div class="todo-later" role="group" aria-label="Verschieben"><span>Wieder in</span>
+      <div class="todo-later" role="group" aria-label=${tr('Verschieben')}><span>${tr('Wieder in')}</span>
         ${FOLLOW_STEPS.map(([d, l]) => html`<button type="button" key=${d} onClick=${(e) => later(e, d)}>${l}</button>`)}</div>
     </div>
   </div>`;
@@ -2209,15 +2240,15 @@ function TeamTile() {
   const fresh = open.filter((c) => idx.isNew(c)).sort(byUpdatedDesc);
   const elsewhere = open.filter((c) => assigneesOf(c).length > 0 && !assigneesOf(c).includes(me)
     && stageKind(idx.stage.get(c.stage_id)) !== 'done').sort(byUpdatedDesc);
-  return html`<${Tile} id="team" title="Team">
-    <div class="todo-group"><h3 class="group-normal">Neu seit deinem letzten Blick <span class="count">${fresh.length}</span></h3>
-      <p class="group-hint">Deals, an denen jemand anderes etwas geändert hat, seit du sie zuletzt geöffnet hast.</p>
+  return html`<${Tile} id="team" title=${tr('Team')}>
+    <div class="todo-group"><h3 class="group-normal">${tr('Neu seit deinem letzten Blick')} <span class="count">${fresh.length}</span></h3>
+      <p class="group-hint">${tr('Deals, an denen jemand anderes etwas geändert hat, seit du sie zuletzt geöffnet hast.')}</p>
       ${fresh.slice(0, 8).map((c) => html`<${TodoRow} key=${'n' + c.id} card=${c} />`)}
-      ${fresh.length === 0 && html`<p class="muted small">Keine Änderungen von anderen.</p>`}</div>
-    <div class="todo-group"><h3 class="group-normal">Liegt bei anderen <span class="count">${elsewhere.length}</span></h3>
-      <p class="group-hint">Offene Deals, für die nur andere zuständig sind.</p>
+      ${fresh.length === 0 && html`<p class="muted small">${tr('Keine Änderungen von anderen.')}</p>`}</div>
+    <div class="todo-group"><h3 class="group-normal">${tr('Liegt bei anderen')} <span class="count">${elsewhere.length}</span></h3>
+      <p class="group-hint">${tr('Offene Deals, für die nur andere zuständig sind.')}</p>
       ${elsewhere.slice(0, 8).map((c) => html`<${TodoRow} key=${'a' + c.id} card=${c} waiting />`)}
-      ${elsewhere.length === 0 && html`<p class="muted small">Gerade liegt nichts bei anderen.</p>`}</div>
+      ${elsewhere.length === 0 && html`<p class="muted small">${tr('Gerade liegt nichts bei anderen.')}</p>`}</div>
   <//>`;
 }
 
@@ -2235,7 +2266,7 @@ function Overview() {
   const sections = projects.map((p) => [p, todo.filter((c) => c.project_id === p.id).sort(order)])
     .filter(([, list]) => list.length > 0);
   const recent = [...meetings].sort(byHeldDesc).slice(0, 6);
-  const today = new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
+  const today = new Date().toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long' });
 
   // Kacheln anordnen (Wunsch 08.11.2026): Reihenfolge und Spalte je Person, auf allen Geräten gleich
   const [arrange, setArrange] = useState(false);
@@ -2290,20 +2321,19 @@ function Overview() {
       ${!isMobile && html`<span class="tile-grip" aria-hidden="true">⠿</span>`}
       <span class="tile-ghost-name">${TILE_NAMES[id]}</span>
       <span class="tile-moves">
-        <button type="button" class="icon-btn sm" disabled=${i <= 0} onClick=${() => move(id, -1)} title="Nach oben" aria-label=${`${TILE_NAMES[id]} nach oben`}>↑</button>
-        <button type="button" class="icon-btn sm" disabled=${i >= col.length - 1} onClick=${() => move(id, 1)} title="Nach unten" aria-label=${`${TILE_NAMES[id]} nach unten`}>↓</button>
+        <button type="button" class="icon-btn sm" disabled=${i <= 0} onClick=${() => move(id, -1)} title=${tr('Nach oben')} aria-label=${tr('{0} nach oben', { 0: TILE_NAMES[id] })}>↑</button>
+        <button type="button" class="icon-btn sm" disabled=${i >= col.length - 1} onClick=${() => move(id, 1)} title=${tr('Nach unten')} aria-label=${tr('{0} nach unten', { 0: TILE_NAMES[id] })}>↓</button>
         ${!isMobile && html`<button type="button" class="icon-btn sm" onClick=${() => side(id)}
-          title=${isLeft(id) ? 'In die rechte Spalte' : 'In die linke Spalte'} aria-label=${`${TILE_NAMES[id]} ${isLeft(id) ? 'in die rechte Spalte' : 'in die linke Spalte'}`}>${isLeft(id) ? '→' : '←'}</button>`}
+          title=${isLeft(id) ? tr('In die rechte Spalte') : tr('In die linke Spalte')} aria-label=${`${TILE_NAMES[id]} ${isLeft(id) ? tr('in die rechte Spalte') : tr('in die linke Spalte')}`}>${isLeft(id) ? '→' : '←'}</button>`}
       </span>
     </div>`;
   };
   const dropEnd = (toLeft) => html`<div class=${'tile-drop' + (over === (toLeft ? ':links' : ':rechts') ? ' over' : '')} ...${dragProps(null, toLeft)}>
-    ${drag ? 'Hier ablegen' : (toLeft ? left : right).length ? '' : 'Leere Spalte, Kachel hierher ziehen'}</div>`;
+    ${drag ? tr('Hier ablegen') : (toLeft ? left : right).length ? '' : tr('Leere Spalte, Kachel hierher ziehen')}</div>`;
 
   const tiles = {
-    todo: () => html`<${Tile} id="todo" cls="tile-main" title=${html`Übersicht Deals <span class="count">${todo.length}</span>`}>
-        ${todo.length > 0 && html`<p class="group-hint tile-hint">Deals aus To-Dos und Ongoing, die dir oder niemandem zugewiesen sind.
-          Was heute dran ist, steht oben, danach geht es nach Dringlichkeit.</p>`}
+    todo: () => html`<${Tile} id="todo" cls="tile-main" title=${html`${tr('Übersicht Deals')} <span class="count">${todo.length}</span>`}>
+        ${todo.length > 0 && html`<p class="group-hint tile-hint">${tr('Deals aus To-Dos und Ongoing, die dir oder niemandem zugewiesen sind. Was heute dran ist, steht oben, danach geht es nach Dringlichkeit.')}</p>`}
         ${sections.map(([p, list]) => {
     // Hoch und Mittel immer ganz, vom Rest bis mindestens 8 Zeilen, alles Weitere nach „Alle anzeigen“.
     // Was heute fällig oder überfällig ist, steht nie hinter „Alle anzeigen“, es kommt ja nicht mehr doppelt
@@ -2316,15 +2346,15 @@ function Overview() {
             <h3 class="group-project">${p.name} <span class="count">${list.length}</span></h3>
             ${shown.map((c) => html`<${TodoRow} key=${c.id} card=${c} noProject />`)}
             ${list.length > collapsed.length ? html`<button class="btn link sm" onClick=${() => setShowAll({ ...showAll, [p.id]: !showAll[p.id] })}>
-              ${showAll[p.id] ? 'Weniger anzeigen' : `Alle ${list.length} anzeigen`}</button>` : null}
+              ${showAll[p.id] ? tr('Weniger anzeigen') : tr('Alle {n} anzeigen', { n: list.length })}</button>` : null}
           </div>`;
   })}
-        ${todo.length === 0 && html`<p class="muted small">Nichts offen. Neue Deals oben in der Suche eintippen und „als Deal anlegen“ wählen.</p>`}
+        ${todo.length === 0 && html`<p class="muted small">${tr('Nichts offen. Neue Deals oben in der Suche eintippen und „als Deal anlegen“ wählen.')}</p>`}
       <//>`,
     wiedervorlagen: () => html`<${FollowUpTile} open=${open} />`,
     team: () => html`<${TeamTile} />`,
     termine: () => html`<${TodayEvents} />`,
-    meetings: () => html`<${Tile} id="meetings" title="Letzte Meetings">
+    meetings: () => html`<${Tile} id="meetings" title=${tr('Letzte Meetings')}>
           ${recent.map((m) => {
     const pr = idx.project.get(m.project_id);
     return html`<a key=${m.id} class="mini-card" href=${`#/meeting/${m.id}`} style=${`--pc:${pr?.color || '#888'}`}>
@@ -2332,8 +2362,8 @@ function Overview() {
               <span class="mini-meta"><span class="dot"></span>${shortDate(m.held_at)}${pr ? ` · ${pr.name}` : ''}</span>
             </a>`;
   })}
-          ${recent.length === 0 && html`<p class="muted small">Noch keine Meetings.</p>`}
-          <a class="btn link sm" href="#/meetings">Alle Meetings</a>
+          ${recent.length === 0 && html`<p class="muted small">${tr('Noch keine Meetings.')}</p>`}
+          <a class="btn link sm" href="#/meetings">${tr('Alle Meetings')}</a>
         <//>`,
   };
   // Direkt ziehen (Wunsch 08.11.2026): ohne „Anordnen“ eine Kachel am Kopf packen und woanders ablegen.
@@ -2405,20 +2435,19 @@ function Overview() {
       class=${'tile-slot' + (pd?.id === id ? ' lifting' : '') + (pd?.to?.id === id ? (pd.to.after ? ' over-after' : ' over-before') : '')}>${tiles[id]()}</div>`;
   // Beim Ziehen zeigt sich auch eine leere Spalte, damit man hineinziehen kann
   const colBox = (list, name) => html`<div class=${'tile-col' + (pd?.to?.col === name ? ' over-end' : '')} data-col=${name}>
-    ${list.map(slot)}${pd && html`<div class="tile-drop-end">${list.length ? '' : 'Hierher ziehen'}</div>`}</div>`;
+    ${list.map(slot)}${pd && html`<div class="tile-drop-end">${list.length ? '' : tr('Hierher ziehen')}</div>`}</div>`;
 
   return html`<div class="page overview">
-    <div class="page-head"><h1>Übersicht</h1><span class="muted"><span class="datum-lang">${today}</span><span class="datum-kurz">${new Date().toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'short' })}</span></span>
+    <div class="page-head"><h1>${tr('Übersicht')}</h1><span class="muted"><span class="datum-lang">${today}</span><span class="datum-kurz">${new Date().toLocaleDateString(locale(), { weekday: 'short', day: 'numeric', month: 'short' })}</span></span>
       <div class="page-action">${arrange ? html`
-        ${lay.eigen && html`<button type="button" class="btn sm ghost" onClick=${() => save(null)} title="Kacheln wieder wie am Anfang anordnen">Standard</button>`}
-        <button type="button" class="btn sm primary" onClick=${() => setArrange(false)}>Fertig</button>`
-    : html`<button type="button" class="btn sm ghost" onClick=${() => setArrange(true)} title="Kacheln verschieben und anders anordnen">
-        <${Icon} n="board" />Anordnen</button>`}</div>
+        ${lay.eigen && html`<button type="button" class="btn sm ghost" onClick=${() => save(null)} title=${tr('Kacheln wieder wie am Anfang anordnen')}>${tr('Standard')}</button>`}
+        <button type="button" class="btn sm primary" onClick=${() => setArrange(false)}>${tr('Fertig')}</button>`
+    : html`<button type="button" class="btn sm ghost" onClick=${() => setArrange(true)} title=${tr('Kacheln verschieben und anders anordnen')}>
+        <${Icon} n="board" />${tr('Anordnen')}</button>`}</div>
     </div>
     ${arrange && html`<p class="muted small arrange-hint">${isMobile
-    ? 'Mit den Pfeilen nach oben oder unten verschieben.'
-    : 'Kacheln ziehen oder mit den Pfeilen verschieben, ← und → wechseln die Spalte.'} Die Anordnung gilt auf allen deinen Geräten.
-      Ohne „Anordnen“ geht es auch direkt: Kachel am Griff ⠿ links im Kopf packen und ziehen.</p>`}
+    ? tr('Mit den Pfeilen nach oben oder unten verschieben.')
+    : tr('Kacheln ziehen oder mit den Pfeilen verschieben, ← und → wechseln die Spalte.')} ${tr('Die Anordnung gilt auf allen deinen Geräten. Ohne „Anordnen“ geht es auch direkt: Kachel am Griff ⠿ links im Kopf packen und ziehen.')}</p>`}
     ${arrange
     ? (isMobile ? html`<div class="tiles arranging">${reihe.map(ghost)}</div>`
       : html`<div class="tiles arranging">
@@ -2436,7 +2465,7 @@ function Overview() {
 // Kacheln der Übersicht: Reihenfolge (reihe) und welche in der breiten linken Spalte stehen (breit).
 // Gespeichert in nutzer_einstellungen.werte.kacheln. Neue Kacheln hängen sich hinten an, unbekannte fallen weg.
 const TILE_IDS = ['todo', 'wiedervorlagen', 'team', 'termine', 'meetings'];
-const TILE_NAMES = { todo: 'Übersicht Deals', wiedervorlagen: 'Wiedervorlagen', team: 'Team', termine: 'Termine heute und morgen', meetings: 'Letzte Meetings' };
+const TILE_NAMES = { todo: tr('Übersicht Deals'), wiedervorlagen: tr('Wiedervorlagen'), team: tr('Team'), termine: tr('Termine heute und morgen'), meetings: tr('Letzte Meetings') };
 function tileLayout(k) {
   const saved = (k?.reihe || []).filter((id) => TILE_IDS.includes(id));
   return {
@@ -2452,14 +2481,14 @@ function TodoRow({ card, waiting, follow, noProject, answer }) {
   const pr = idx.project.get(card.project_id);
   const person = idx.person.get(card.person_id);
   const meta = answer
-    ? [noProject ? '' : pr?.name, `${answer.from_name || answer.from_email} hat ${relDate(answer.sent_at).replace(/^\d/, 'am $&')} geschrieben`].filter(Boolean).join(' · ')
-    : [noProject ? '' : pr?.name, follow ? idx.stage.get(card.stage_id)?.name : '', person?.name,
-      waiting ? `seit ${relDate(card.updated_at).replace(/^vor /, '')}` : ''].filter(Boolean).join(' · ');
+    ? [noProject ? '' : pr?.name, tr('{0} hat {1} geschrieben', { 0: answer.from_name || answer.from_email, 1: relDate(answer.sent_at).replace(/^\d/, tr('am $&')) })].filter(Boolean).join(' · ')
+    : [noProject ? '' : pr?.name, follow ? stageLabel(idx.stage.get(card.stage_id)?.name) : '', person?.name,
+      waiting ? tr('seit {0}', { 0: relDate(card.updated_at).replace(/^vor /, '') }) : ''].filter(Boolean).join(' · ');
   // Wiedervorlage ab heute neu setzen, z. B. nach dem Nachhaken. Seit 08.11.2026 als Aktivität am Deal.
   async function later(e, days) {
     e.stopPropagation();
     const due = await actions.wiederVorlegen(card, days);
-    actions.notify(`„${card.title}“ kommt ${dueInfo(due)?.label || 'später'} wieder.`);
+    actions.notify(tr('„{title}“ kommt {1} wieder.', { title: card.title, 1: dueInfo(due)?.label || tr('später') }));
   }
   // In den Wiedervorlagen hakt der Kreis die nächste Aktivität ab, sonst (und in „Zu erledigen“) den Deal
   const akt = follow ? idx.nextAkt(card.id) : null;
@@ -2473,19 +2502,19 @@ function TodoRow({ card, waiting, follow, noProject, answer }) {
     setDone(true);
     await new Promise((r) => setTimeout(r, 350));
     await actions.patch('cards', card.id, { stage_id: doneStage.id });
-    actions.notify(`„${card.title}“ erledigt`, () => actions.patch('cards', card.id, { stage_id: before }));
+    actions.notify(tr('„{title}“ erledigt', { title: card.title }), () => actions.patch('cards', card.id, { stage_id: before }));
   }
   return html`<div class=${'todo' + (done ? ' done' : '')} role="link" tabindex="0"
       onClick=${() => go(`#/karte/${card.id}`)} onKeyDown=${(e) => { if (e.key === 'Enter') go(`#/karte/${card.id}`); }}
       style=${`--pc:${pr?.color || '#888'}`}>
-    <button class="check" type="button" onClick=${complete} aria-label=${akt ? `${aktName(akt)} erledigt` : 'Als erledigt markieren'}
-      title=${akt ? `${aktName(akt)} erledigt, der Deal bleibt` : 'Erledigt'}><${Icon} n="check" /></button>
+    <button class="check" type="button" onClick=${complete} aria-label=${akt ? tr('{0} erledigt', { 0: aktName(akt) }) : tr('Als erledigt markieren')}
+      title=${akt ? tr('{0} erledigt, der Deal bleibt', { 0: aktName(akt) }) : tr('Erledigt')}><${Icon} n="check" /></button>
     <div class="todo-main">
       <div class="todo-title">${card.title}</div>
       <div class="todo-meta"><span class="dot"></span><span>${meta}</span><${CardBadges} card=${card} noAnswer=${!!answer} /><${TeamMarks} card=${card} /></div>
-      ${answer && html`<div class="todo-answer" title=${answer.subject || ''}>„${answer.subject || 'ohne Betreff'}“</div>`}
-      ${follow && html`<div class="todo-later" role="group" aria-label="Wieder vorlegen">
-        <span>Wieder in</span>
+      ${answer && html`<div class="todo-answer" title=${answer.subject || ''}>${tr('„{0}“', { 0: answer.subject || tr('ohne Betreff') })}</div>`}
+      ${follow && html`<div class="todo-later" role="group" aria-label=${tr('Wieder vorlegen')}>
+        <span>${tr('Wieder in')}</span>
         ${FOLLOW_STEPS.map(([d, l]) => html`<button type="button" key=${d} onClick=${(e) => later(e, d)}>${l}</button>`)}
       </div>`}
     </div>
@@ -2495,7 +2524,7 @@ function TodoRow({ card, waiting, follow, noProject, answer }) {
 // ---------------------------------------------------------------------------
 // Sales (32_verkauf.sql): wie viel Geld offen liegt, was gewonnen und verloren ist und worauf es ankommt
 // ---------------------------------------------------------------------------
-const VK_ZEITRAUM = [['monat', 'Dieser Monat'], ['quartal', 'Quartal'], ['jahr', 'Dieses Jahr'], ['12m', '12 Monate'], ['alle', 'Alles']];
+const VK_ZEITRAUM = [['monat', tr('Dieser Monat')], ['quartal', tr('Quartal')], ['jahr', tr('Dieses Jahr')], ['12m', tr('12 Monate')], ['alle', tr('Alles')]];
 function zeitraumAb(z) {
   const d = new Date();
   const ymd = (y, m) => `${y}-${String(m + 1).padStart(2, '0')}-01`;
@@ -2505,14 +2534,14 @@ function zeitraumAb(z) {
   if (z === '12m') return addDays(todayStr(), -365);
   return '';
 }
-const dealsText = (n) => (n === 1 ? '1 Deal' : `${n} Deals`);
+const dealsText = (n) => (n === 1 ? tr('1 Deal') : tr('{n} Deals', { n }));
 
 function SalesPage({ projectId }) {
   const { projects, verkauf, idx } = useApp();
   const [zeit, setZeit] = useStored('crm-sales-zeit', 'jahr');
   const project = projectId ? idx.project.get(Number(projectId)) : null;
   const ab = zeitraumAb(zeit);
-  const zeitName = { monat: 'diesen Monat', quartal: 'dieses Quartal', jahr: 'dieses Jahr', '12m': 'in 12 Monaten', alle: 'insgesamt' }[zeit] || '';
+  const zeitName = { monat: tr('diesen Monat'), quartal: tr('dieses Quartal'), jahr: tr('dieses Jahr'), '12m': tr('in 12 Monaten'), alle: tr('insgesamt') }[zeit] || '';
   const alle = verkauf.map((v) => ({ v, c: idx.card.get(v.card_id) })).filter((x) => x.c);
   const rows = alle.filter((x) => !project || x.c.project_id === project.id);
   const wert = (x) => Number(x.v.wert) || 0;
@@ -2541,58 +2570,57 @@ function SalesPage({ projectId }) {
   const offenAlle = jeProjekt.reduce((n, x) => n + x.n, 0);
 
   return html`<div class="page sales-page">
-    <${PageHead} title="Sales" />
+    <${PageHead} title=${tr('Sales')} />
     <div class="project-tabs filter">
-      <a href="#/sales" class=${'ptab all' + (!project ? ' on' : '')}>Alle<span class="ptab-n">${offenAlle}</span></a>
+      <a href="#/sales" class=${'ptab all' + (!project ? ' on' : '')}>${tr('Alle')}<span class="ptab-n">${offenAlle}</span></a>
       ${projects.map((p) => html`<a key=${p.id} href=${`#/sales/${p.id}`} class=${'ptab' + (project?.id === p.id ? ' on' : '')}
         style=${`--pc:${p.color}`}><span class="dot"></span>${p.name}<span class="ptab-n">${offenJe.get(p.id) || 0}</span></a>`)}
     </div>
     <div class="sales-kpis">
-      <div class="kpi"><span class="kpi-label">Offen</span><b class="kpi-num">${eur(sum(laufend))}</b>
-        <span class="kpi-sub">${dealsText(laufend.length)} in Bearbeitung</span></div>
-      <div class="kpi"><span class="kpi-label"><span class="kpi-dot gewonnen"></span>Gewonnen</span><b class="kpi-num">${eur(sum(gewonnen))}</b>
+      <div class="kpi"><span class="kpi-label">${tr('Offen')}</span><b class="kpi-num">${eur(sum(laufend))}</b>
+        <span class="kpi-sub">${dealsText(laufend.length)} ${tr('in Bearbeitung')}</span></div>
+      <div class="kpi"><span class="kpi-label"><span class="kpi-dot gewonnen"></span>${tr('Gewonnen')}</span><b class="kpi-num">${eur(sum(gewonnen))}</b>
         <span class="kpi-sub">${dealsText(gewonnen.length)} ${zeitName}</span></div>
-      <div class="kpi"><span class="kpi-label"><span class="kpi-dot verloren"></span>Verloren</span><b class="kpi-num">${eur(sum(verloren))}</b>
+      <div class="kpi"><span class="kpi-label"><span class="kpi-dot verloren"></span>${tr('Verloren')}</span><b class="kpi-num">${eur(sum(verloren))}</b>
         <span class="kpi-sub">${dealsText(verloren.length)} ${zeitName}</span></div>
-      <div class="kpi"><span class="kpi-label">Gewinnquote</span><b class="kpi-num">${quote === null ? '–' : `${quote}%`}</b>
-        <span class="kpi-sub">${quote === null ? `${zeitName === 'insgesamt' ? 'Noch' : `${zeitName[0].toUpperCase()}${zeitName.slice(1)}`} nichts abgeschlossen` : `${gewonnen.length} von ${gewonnen.length + verloren.length} abgeschlossenen`}</span></div>
+      <div class="kpi"><span class="kpi-label">${tr('Gewinnquote')}</span><b class="kpi-num">${quote === null ? '–' : `${quote}%`}</b>
+        <span class="kpi-sub">${quote === null ? (zeit === 'alle' ? tr('Noch nichts abgeschlossen')
+          : tr('{0} nichts abgeschlossen', { 0: `${zeitName[0].toUpperCase()}${zeitName.slice(1)}`, 1: zeitName })) : tr('{n} von {1} abgeschlossenen', { n: gewonnen.length, 1: gewonnen.length + verloren.length })}</span></div>
     </div>
-    <div class="sales-zeit"><span class="muted small">Gewonnen und verloren</span>
+    <div class="sales-zeit"><span class="muted small">${tr('Gewonnen und verloren')}</span>
       <div class="seg small">${VK_ZEITRAUM.map(([k, l]) => html`<button type="button" key=${k} class=${'seg-btn' + (zeit === k ? ' on' : '')}
         onClick=${() => setZeit(k)}>${l}</button>`)}</div></div>
     <div class="sales-grid">
       <section class="tile sales-focus">
-        <h2>Größte offene Deals <span class="count">${fokus.length}</span>
-          ${ohneSchritt > 0 && html`<span class="count no-step-count" title="Offene Deals ohne geplante Aktivität">${ohneSchritt} ohne nächsten Schritt</span>`}</h2>
+        <h2>${tr('Größte offene Deals')} <span class="count">${fokus.length}</span>
+          ${ohneSchritt > 0 && html`<span class="count no-step-count" title=${tr('Offene Deals ohne geplante Aktivität')}>${ohneSchritt} ${tr('ohne nächsten Schritt')}</span>`}</h2>
         ${fokus.map((x) => html`<${SalesRow} key=${x.v.id} v=${x.v} card=${x.c} max=${maxWert} />`)}
-        ${fokus.length === 0 && html`<p class="muted small">Noch keine offenen Deals in Sales. Trag im Deal unter „Wert netto“ einen Betrag ein
-          oder tipp auf „In Bearbeitung“, dann steht er hier, die größten zuerst.</p>`}
+        ${fokus.length === 0 && html`<p class="muted small">${tr('Noch keine offenen Deals in Sales. Trag im Deal unter „Wert netto“ einen Betrag ein oder tipp auf „In Bearbeitung“, dann steht er hier, die größten zuerst.')}</p>`}
       </section>
       <div class="sales-side">
         ${ohneErgebnis.length > 0 && html`<section class="tile sales-hint">
-          <h2>Erledigt, aber ohne Ergebnis <span class="count">${ohneErgebnis.length}</span></h2>
-          <p class="muted small">Diese Deals liegen in „Erledigt“ oder im Archiv und zählen nicht mehr als offen. Gewonnen oder verloren?</p>
+          <h2>${tr('Erledigt, aber ohne Ergebnis')} <span class="count">${ohneErgebnis.length}</span></h2>
+          <p class="muted small">${tr('Diese Deals liegen in „Erledigt“ oder im Archiv und zählen nicht mehr als offen. Gewonnen oder verloren?')}</p>
           ${ohneErgebnis.map((x) => html`<${SalesRow} key=${x.v.id} v=${x.v} card=${x.c} ergebnis />`)}
         </section>`}
         ${!project && jeProjekt.length > 0 && html`<section class="tile">
-          <h2>Offen je Pipeline</h2>
+          <h2>${tr('Offen je Pipeline')}</h2>
           ${jeProjekt.map((x) => html`<a key=${x.p.id} class="vk-bar-row" href=${`#/sales/${x.p.id}`} style=${`--pc:${x.p.color}`}
-              title=${`${x.p.name}: ${eur(x.sum)} in ${dealsText(x.n)}`}>
+              title=${tr('{name}: {1} in {2}', { name: x.p.name, 1: eur(x.sum), 2: dealsText(x.n) })}>
             <span class="vk-bar-name"><span class="dot"></span>${x.p.name}<span class="muted"> · ${dealsText(x.n)}</span></span>
             <b>${eur(x.sum)}</b>
             <span class="vk-bar"><i style=${`width:${Math.max(1.5, (100 * x.sum) / maxProjekt)}%`}></i></span>
           </a>`)}
         </section>`}
         <section class="tile">
-          <h2>Abgeschlossen ${zeitName} <span class="count">${abgeschlossen.length}</span></h2>
+          <h2>${tr('Abgeschlossen')} ${zeitName} <span class="count">${abgeschlossen.length}</span></h2>
           ${abgeschlossen.map((x) => html`<a key=${x.v.id} class="vk-done-row" href=${`#/karte/${x.c.id}`}>
             <span class=${'kpi-dot ' + x.v.status} title=${VK[x.v.status]}></span>
             <span class="vk-done-main"><span class="row-title">${x.c.title}</span>
-              <span class="row-sub">${VK[x.v.status]} am ${x.v.abgeschlossen_am ? shortDate(x.v.abgeschlossen_am + 'T12:00') : '–'}${x.v.verlustgrund ? ` · ${x.v.verlustgrund}` : ''}</span></span>
+              <span class="row-sub">${VK[x.v.status]} ${tr('am')} ${x.v.abgeschlossen_am ? shortDate(x.v.abgeschlossen_am + 'T12:00') : '–'}${x.v.verlustgrund ? ` · ${x.v.verlustgrund}` : ''}</span></span>
             <b class=${x.v.status === 'verloren' ? 'muted' : ''}>${x.v.wert != null ? eur(x.v.wert) : '–'}</b>
           </a>`)}
-          ${abgeschlossen.length === 0 && html`<p class="muted small">Im Deal unter „Sales“ auf „Gewonnen“ oder „Verloren“ tippen, dann steht er hier
-            und zählt für die Gewinnquote.</p>`}
+          ${abgeschlossen.length === 0 && html`<p class="muted small">${tr('Im Deal unter „Sales“ auf „Gewonnen“ oder „Verloren“ tippen, dann steht er hier und zählt für die Gewinnquote.')}</p>`}
         </section>
       </div>
     </div>
@@ -2608,13 +2636,13 @@ function SalesRow({ v, card, max = 0, ergebnis = false }) {
   const wer = idx.person.get(card.person_id)?.name || idx.org.get(card.org_id)?.name;
   const akt = idx.nextAkt(card.id);
   const ai = akt && dueInfo(akt.faellig);
-  const meta = [pr?.name, card.archived ? 'Archiv' : st?.name, wer].filter(Boolean).join(' · ');
+  const meta = [pr?.name, card.archived ? tr('Archiv') : stageLabel(st?.name), wer].filter(Boolean).join(' · ');
   const open = () => go(`#/karte/${card.id}`);
   async function setze(e, status) {
     e.stopPropagation();
     try {
       await actions.saveVerkauf(card.id, { status });
-      actions.notify(`„${card.title}“ als ${VK[status].toLowerCase()} markiert.`, () => actions.saveVerkauf(card.id, { status: 'offen' }));
+      actions.notify(tr('„{title}“ als {1} markiert.', { title: card.title, 1: VK[status].toLowerCase() }), () => actions.saveVerkauf(card.id, { status: 'offen' }));
     } catch { /* Meldung kommt über fail */ }
   }
   return html`<div class="sales-row" role="link" tabindex="0" onClick=${open} onKeyDown=${(e) => { if (e.key === 'Enter') open(); }}
@@ -2623,14 +2651,14 @@ function SalesRow({ v, card, max = 0, ergebnis = false }) {
       <div class="row-title">${card.title}</div>
       <div class="row-sub"><span class="dot"></span>${meta}</div>
       ${ergebnis ? html`<div class="sales-actions">
-          <button type="button" class="btn sm" onClick=${(e) => setze(e, 'gewonnen')}><${Icon} n="check" />Gewonnen</button>
-          <button type="button" class="btn sm ghost" onClick=${(e) => setze(e, 'verloren')}>Verloren</button></div>`
+          <button type="button" class="btn sm" onClick=${(e) => setze(e, 'gewonnen')}><${Icon} n="check" />${tr('Gewonnen')}</button>
+          <button type="button" class="btn sm ghost" onClick=${(e) => setze(e, 'verloren')}>${tr('Verloren')}</button></div>`
     : html`<div class="sales-next">${akt ? html`<span class=${'akt-badge ' + ai.cls} title=${AKT[akt.art]?.label}>
           <${Icon} n=${AKT[akt.art]?.icon || 'bell'} />${aktName(akt)} · ${ai.label}</span>`
-      : html`<span class="badge no-step" title="Keine offene Aktivität an diesem Deal">Kein nächster Schritt</span>`}
-        ${idx.answerOf.has(card.id) && html`<span class="badge answer-badge">Antwort da</span>`}</div>`}
+      : html`<span class="badge no-step" title=${tr('Keine offene Aktivität an diesem Deal')}>${tr('Kein nächster Schritt')}</span>`}
+        ${idx.answerOf.has(card.id) && html`<span class="badge answer-badge">${tr('Antwort da')}</span>`}</div>`}
     </div>
-    <div class="sales-val"><b>${v.wert != null ? eur(v.wert) : html`<span class="muted">ohne Wert</span>`}</b>
+    <div class="sales-val"><b>${v.wert != null ? eur(v.wert) : html`<span class="muted">${tr('ohne Wert')}</span>`}</b>
       ${!ergebnis && max > 0 && v.wert != null && html`<span class="vk-bar"><i style=${`width:${Math.max(1.5, (100 * Number(v.wert)) / max)}%`}></i></span>`}</div>
   </div>`;
 }
@@ -2651,15 +2679,15 @@ function ColMenu({ stage, canLeft, canRight, label, onRename, onMove, onAdd, onD
   const item = (text, run, cls = '') => html`<li role="none"><button type="button" role="menuitem" class=${cls}
     onClick=${() => { setOpen(false); run(); }}>${text}</button></li>`;
   return html`<div class="col-menu" ref=${ref} onKeyDown=${(e) => { if (e.key === 'Escape' && open) { e.stopPropagation(); setOpen(false); } }}>
-    <button type="button" class=${label ? 'btn sm' : 'icon-btn'} aria-haspopup="menu" aria-expanded=${open} title="Spalte bearbeiten"
-      aria-label=${`Spalte ${stage.name} bearbeiten`} onClick=${() => setOpen(!open)}>
+    <button type="button" class=${label ? 'btn sm' : 'icon-btn'} aria-haspopup="menu" aria-expanded=${open} title=${tr('Spalte bearbeiten')}
+      aria-label=${tr('Spalte {name} bearbeiten', { name: stageLabel(stage.name) })} onClick=${() => setOpen(!open)}>
       <${Icon} n="more" />${label}</button>
     ${open && html`<ul class="col-menu-list" role="menu">
-      ${item('Umbenennen', onRename)}
-      ${canLeft && item('Nach links', () => onMove(-1))}
-      ${canRight && item('Nach rechts', () => onMove(1))}
-      ${item(stage.is_done ? 'Neue Spalte davor' : 'Neue Spalte rechts daneben', onAdd)}
-      ${stage.is_done ? html`<li role="none" class="col-menu-note">Die Spalte für Erledigtes bleibt immer.</li>` : item('Spalte löschen', onDelete, 'danger')}
+      ${item(tr('Umbenennen'), onRename)}
+      ${canLeft && item(tr('Nach links'), () => onMove(-1))}
+      ${canRight && item(tr('Nach rechts'), () => onMove(1))}
+      ${item(stage.is_done ? tr('Neue Spalte davor') : tr('Neue Spalte rechts daneben'), onAdd)}
+      ${stage.is_done ? html`<li role="none" class="col-menu-note">${tr('Die Spalte für Erledigtes bleibt immer.')}</li>` : item(tr('Spalte löschen'), onDelete, 'danger')}
     </ul>`}
   </div>`;
 }
@@ -2689,7 +2717,7 @@ function Board({ projectId, archiv = false }) {
   }, [project?.id]);
 
   async function newProject() {
-    const name = prompt('Name der neuen Pipeline:');
+    const name = prompt(tr('Name der neuen Pipeline:'));
     if (!name?.trim()) return;
     try {
       const p = await actions.addProject(name.trim(), projects.length);
@@ -2699,11 +2727,10 @@ function Board({ projectId, archiv = false }) {
 
   if (!project) {
     return html`<div class="empty-state">
-      <h2>Noch keine Pipelines</h2>
-      <p class="muted">Lege eine Pipeline an oder importiere deine Daten aus Pipedrive.</p>
-      ${!DEMO && html`<p class="muted small">Angemeldet als ${session.user?.email}. Wenn hier Daten sein müssten:
-        Ist diese Adresse in der Datenbank freigeschaltet?</p>`}
-      <button class="btn primary" onClick=${newProject}>Pipeline anlegen</button>
+      <h2>${tr('Noch keine Pipelines')}</h2>
+      <p class="muted">${tr('Lege eine Pipeline an oder importiere deine Daten aus Pipedrive.')}</p>
+      ${!DEMO && html`<p class="muted small">${tr('Angemeldet als')} ${session.user?.email}${tr('. Wenn hier Daten sein müssten: Ist diese Adresse in der Datenbank freigeschaltet?')}</p>`}
+      <button class="btn primary" onClick=${newProject}>${tr('Pipeline anlegen')}</button>
     </div>`;
   }
 
@@ -2725,7 +2752,7 @@ function Board({ projectId, archiv = false }) {
     idx.org.get(c.org_id)?.name || '', c.labels || [])).length : 0;
   const archivHref = `#/board/${project.id}/archiv${q ? `?q=${encodeURIComponent(q)}` : ''}`;
   const archivLink = (s) => s.is_done && archivCards.length > 0 && html`<a class="archiv-link" href=${archivHref}>
-    <${Icon} n="archiv" />Archiv: ${archivCards.length} ${archivCards.length === 1 ? 'älterer Deal' : 'ältere Deals'}</a>`;
+    <${Icon} n="archiv" />${tr('Archiv:')} ${archivCards.length === 1 ? tr('1 älterer Deal') : tr('{n} ältere Deals', { n: archivCards.length })}</a>`;
   const archivSheet = archiv && html`<${ArchivSheet} project=${project} list=${archivCards} />`;
 
   const move = (cardId, stageId) => {
@@ -2786,11 +2813,11 @@ function Board({ projectId, archiv = false }) {
       const rows = await db.list('cards', { stage_id: s.id }, 'id,archived');
       if (rows.length) {
         const target = cols.find((x) => x.id !== s.id && !x.is_done) || cols.find((x) => x.id !== s.id);
-        if (!target) { actions.notify('Das ist die einzige Spalte, sie lässt sich nicht löschen.'); return; }
+        if (!target) { actions.notify(tr('Das ist die einzige Spalte, sie lässt sich nicht löschen.')); return; }
         setRemoving({ stage: s, ids: rows.map((r) => r.id), archived: rows.filter((r) => r.archived).length, target: target.id });
         return;
       }
-      if (confirm(`Spalte „${s.name}“ löschen?`)) await actions.drop('stages', s.id);
+      if (confirm(tr('Spalte „{name}“ löschen?', { name: s.name }))) await actions.drop('stages', s.id);
     } catch (e) { actions.fail(e); }
   }
   async function confirmRemove() {
@@ -2801,7 +2828,7 @@ function Board({ projectId, archiv = false }) {
       await actions.drop('stages', removing.stage.id);
       await actions.load();
       const n = removing.ids.length;
-      actions.notify(`Spalte gelöscht, ${n === 1 ? '1 Deal' : `${n} Deals`} verschoben.`);
+      actions.notify(tr('Spalte gelöscht, {0} verschoben.', { 0: n === 1 ? tr('1 Deal') : tr('{n} Deals', { n }) }));
       setRemoving(null);
     } catch (e) { actions.fail(e); actions.load(); } finally { setColBusy(false); }
   }
@@ -2814,17 +2841,17 @@ function Board({ projectId, archiv = false }) {
 
   const projectTabs = html`<div class="project-tabs" ref=${tabsRef}>
     ${projects.map((p) => html`<a key=${p.id} href=${`#/board/${p.id}`} class=${'ptab' + (p.id === project.id ? ' on' : '')}
-      style=${`--pc:${p.color}`} title=${idx.ownsProject(p.id) ? '' : `Geteilt von ${idx.userName.get(idx.ownerOf(p.id)) || idx.ownerOf(p.id)}`}>
+      style=${`--pc:${p.color}`} title=${idx.ownsProject(p.id) ? '' : tr('Geteilt von {0}', { 0: idx.userName.get(idx.ownerOf(p.id)) || idx.ownerOf(p.id) })}>
       <span class="dot"></span>${p.name}${!idx.ownsProject(p.id) && html` <${Icon} n="share" />`}</a>`)}
-    <button class="ptab add" onClick=${newProject} title="Pipeline anlegen" aria-label="Pipeline anlegen">+</button>
+    <button class="ptab add" onClick=${newProject} title=${tr('Pipeline anlegen')} aria-label=${tr('Pipeline anlegen')}>+</button>
   </div>`;
-  const search = html`<${SearchBox} value=${q} onInput=${setQ} placeholder="Deals durchsuchen" />`;
+  const search = html`<${SearchBox} value=${q} onInput=${setQ} placeholder=${tr('Deals durchsuchen')} />`;
   const share = html`<${ProjectShare} project=${project} />`;
   const labelFilter = boardLabels.length > 0 && html`<${LabelFilter} labels=${boardLabels} value=${label} onChange=${setLabel} />`;
   const liste = ansicht === 'liste';
-  const ansichtSchalter = html`<div class="seg ansicht-seg" role="group" aria-label="Ansicht">
-    <button type="button" class=${'seg-btn' + (!liste ? ' on' : '')} aria-pressed=${!liste} onClick=${() => setAnsicht('board')}><${Icon} n="board" />Board</button>
-    <button type="button" class=${'seg-btn' + (liste ? ' on' : '')} aria-pressed=${liste} onClick=${() => setAnsicht('liste')}><${Icon} n="lines" />Liste</button>
+  const ansichtSchalter = html`<div class="seg ansicht-seg" role="group" aria-label=${tr('Ansicht')}>
+    <button type="button" class=${'seg-btn' + (!liste ? ' on' : '')} aria-pressed=${!liste} onClick=${() => setAnsicht('board')}><${Icon} n="board" />${tr('Board')}</button>
+    <button type="button" class=${'seg-btn' + (liste ? ' on' : '')} aria-pressed=${liste} onClick=${() => setAnsicht('liste')}><${Icon} n="lines" />${tr('Liste')}</button>
   </div>`;
   const ersteOffene = cols.find((x) => !x.is_done) || cols[0];
 
@@ -2834,7 +2861,7 @@ function Board({ projectId, archiv = false }) {
       onRename=${() => startRename(s)} onMove=${(dir) => moveStage(s, dir)} onAdd=${() => startAdd(s)} onDelete=${() => removeStage(s)} />`;
   };
   // Enter speichert gleich, das Verlassen des Felds speichert dann nicht noch einmal
-  const renameInput = (s) => html`<input class="col-rename" value=${renaming.name} aria-label="Name der Spalte" ref=${(el) => el?.focus()}
+  const renameInput = (s) => html`<input class="col-rename" value=${renaming.name} aria-label=${tr('Name der Spalte')} ref=${(el) => el?.focus()}
     onFocus=${(e) => e.target.select()} onInput=${(e) => setRenaming({ ...renaming, name: e.target.value })}
     onKeyDown=${(e) => {
       if (e.key === 'Enter') { e.preventDefault(); renameCancelled.current = true; commitRename(s, e.target.value); }
@@ -2843,23 +2870,23 @@ function Board({ projectId, archiv = false }) {
     onBlur=${(e) => { if (!renameCancelled.current) commitRename(s, e.target.value); }} />`;
   const addForm = html`<form class="col-new-form" onSubmit=${(e) => { e.preventDefault(); commitAdd(); }}
       onKeyDown=${(e) => { if (e.key === 'Escape') { e.stopPropagation(); setAdding(null); } }}>
-    <input class="col-rename" value=${adding?.name || ''} placeholder="Name der neuen Spalte" aria-label="Name der neuen Spalte"
+    <input class="col-rename" value=${adding?.name || ''} placeholder=${tr('Name der neuen Spalte')} aria-label=${tr('Name der neuen Spalte')}
       ref=${(el) => el?.focus()} onInput=${(e) => setAdding({ ...adding, name: e.target.value })} />
     <div class="col-new-actions">
-      <button type="submit" class="btn primary sm" disabled=${colBusy || !adding?.name.trim()}>${colBusy ? 'Legt an …' : 'Anlegen'}</button>
-      <button type="button" class="btn ghost sm" onClick=${() => setAdding(null)}>Abbrechen</button>
+      <button type="submit" class="btn primary sm" disabled=${colBusy || !adding?.name.trim()}>${colBusy ? tr('Legt an …') : tr('Anlegen')}</button>
+      <button type="button" class="btn ghost sm" onClick=${() => setAdding(null)}>${tr('Abbrechen')}</button>
     </div>
   </form>`;
-  const removeSheet = removing && html`<${Sheet} title="Spalte löschen" onClose=${() => { if (!colBusy) setRemoving(null); }}>
+  const removeSheet = removing && html`<${Sheet} title=${tr('Spalte löschen')} onClose=${() => { if (!colBusy) setRemoving(null); }}>
     <div class="form">
-      <p>In „${removing.stage.name}“ ${removing.ids.length === 1 ? 'liegt noch 1 Deal' : `liegen noch ${removing.ids.length} Deals`}${removing.archived ? `, davon ${removing.archived} archiviert` : ''}. Wohin sollen sie?</p>
-      <label class="field"><span>Verschieben nach</span>
+      <p>${removing.ids.length === 1 ? tr('In „{name}“ liegt noch 1 Deal', { name: stageLabel(removing.stage.name) }) : tr('In „{name}“ liegen noch {n} Deals', { name: stageLabel(removing.stage.name), n: removing.ids.length })}${removing.archived ? tr(', davon {n} archiviert', { n: removing.archived }) : ''}${tr('. Wohin sollen sie?')}</p>
+      <label class="field"><span>${tr('Verschieben nach')}</span>
         <select value=${removing.target} onChange=${(e) => setRemoving({ ...removing, target: Number(e.target.value) })}>
           ${cols.filter((x) => x.id !== removing.stage.id).map((x) => html`<option key=${x.id} value=${x.id}>${x.name}</option>`)}
         </select></label>
       <div class="form-actions">
-        <button type="button" class="btn primary" disabled=${colBusy} onClick=${confirmRemove}>${colBusy ? 'Verschiebt …' : 'Verschieben und Spalte löschen'}</button>
-        <button type="button" class="btn ghost" disabled=${colBusy} onClick=${() => setRemoving(null)}>Abbrechen</button>
+        <button type="button" class="btn primary" disabled=${colBusy} onClick=${confirmRemove}>${colBusy ? tr('Verschiebt …') : tr('Verschieben und Spalte löschen')}</button>
+        <button type="button" class="btn ghost" disabled=${colBusy} onClick=${() => setRemoving(null)}>${tr('Abbrechen')}</button>
       </div>
     </div>
   <//>`;
@@ -2870,16 +2897,16 @@ function Board({ projectId, archiv = false }) {
       ${list.slice(0, limit).map((c) => html`<${CardItem} key=${c.id} card=${c} dragging=${dragId === c.id}
         onDragStart=${() => setDragId(c.id)} onDragEnd=${() => { setDragId(null); setOver(null); }} />`)}
       ${list.length > limit && html`<button class="btn ghost sm full" onClick=${() => setShowAll({ ...showAll, [s.id]: true })}>
-        Alle ${list.length} anzeigen</button>`}
-      ${list.length === 0 && html`<div class="col-empty">${q ? 'Keine Treffer' : 'Keine Deals'}</div>`}
+        ${tr('Alle {n} anzeigen', { n: list.length })}</button>`}
+      ${list.length === 0 && html`<div class="col-empty">${q ? tr('Keine Treffer') : tr('Keine Deals')}</div>`}
       ${archivLink(s)}`;
   };
   const archivHint = archivHits > 0 && html`<a class="archiv-hint" href=${archivHref}><${Icon} n="search" />
-    ${archivHits === 1 ? '1 weiterer Treffer' : `${archivHits} weitere Treffer`} im Archiv</a>`;
+    ${archivHits === 1 ? tr('1 weiterer Treffer') : tr('{archivHits} weitere Treffer', { archivHits })} ${tr('im Archiv')}</a>`;
 
   if (isMobile) {
     const active = cols.find((s) => s.id === mobileStage) || cols[0];
-    if (!active) return html`<div class="board-page">${projectTabs}<p class="muted pad">Diese Pipeline hat keine Spalten.</p></div>`;
+    if (!active) return html`<div class="board-page">${projectTabs}<p class="muted pad">${tr('Diese Pipeline hat keine Spalten.')}</p></div>`;
     if (liste) {
       return html`<div class="board-page">
         ${projectTabs}
@@ -2889,7 +2916,7 @@ function Board({ projectId, archiv = false }) {
         ${ansichtSchalter}
         ${archivHint}
         <${DealListe} list=${visible} cols=${cols} />
-        <${Fab} href=${newHref(ersteOffene)} label="Neuer Deal" />
+        <${Fab} href=${newHref(ersteOffene)} label=${tr('Neuer Deal')} />
         ${archivSheet}
       </div>`;
     }
@@ -2903,15 +2930,15 @@ function Board({ projectId, archiv = false }) {
       <div class="stage-tabs">
         ${cols.map((s) => html`<button key=${s.id} class=${'stab' + (s.id === active.id ? ' on' : '')}
           onClick=${() => (s.id === active.id && editCols ? startRename(s) : setMobileStage(s.id))}
-          title=${s.id === active.id && editCols ? 'Spalte umbenennen' : ''}>
-          ${s.name}<span class="count">${byStage.get(s.id).length}</span></button>`)}
-        ${editCols && html`<button class="stab add" onClick=${() => startAdd()} title="Spalte hinzufügen" aria-label="Spalte hinzufügen">+</button>`}
+          title=${s.id === active.id && editCols ? tr('Spalte umbenennen') : ''}>
+          ${stageLabel(s.name)}<span class="count">${byStage.get(s.id).length}</span></button>`)}
+        ${editCols && html`<button class="stab add" onClick=${() => startAdd()} title=${tr('Spalte hinzufügen')} aria-label=${tr('Spalte hinzufügen')}>+</button>`}
       </div>
       ${editCols && html`<div class="col-tools">
-        ${adding ? addForm : renaming?.id === active.id ? renameInput(active) : colMenu(active, 'Spalte bearbeiten')}
+        ${adding ? addForm : renaming?.id === active.id ? renameInput(active) : colMenu(active, tr('Spalte bearbeiten'))}
       </div>`}
       <div class="mobile-list">${cardList(active, byStage.get(active.id))}</div>
-      <${Fab} href=${newHref(active)} label="Neuer Deal" />
+      <${Fab} href=${newHref(active)} label=${tr('Neuer Deal')} />
       ${removeSheet}
       ${archivSheet}
     </div>`;
@@ -2938,16 +2965,16 @@ function Board({ projectId, archiv = false }) {
           onDrop=${(e) => { e.preventDefault(); setOver(null); move(Number(e.dataTransfer.getData('text/plain')), s.id); }}>
         <header class="col-head">
           ${renaming?.id === s.id ? renameInput(s) : html`
-            ${editCols ? html`<button type="button" class="col-name" onClick=${() => startRename(s)} title="Spalte umbenennen">${s.name}<${Icon} n="edit" /></button>`
-            : html`<span>${s.name}</span>`}<span class="count">${byStage.get(s.id).length}</span>
-            ${colSum(byStage.get(s.id)) > 0 && html`<span class="col-sum" title=${`Offener Wert in „${s.name}“: ${eur(colSum(byStage.get(s.id)))}`}>${eurKurz(colSum(byStage.get(s.id)))}</span>`}
-            <a class="icon-btn" href=${newHref(s)} title="Deal hinzufügen" aria-label="Deal hinzufügen"><${Icon} n="plus" /></a>
+            ${editCols ? html`<button type="button" class="col-name" onClick=${() => startRename(s)} title=${tr('Spalte umbenennen')}>${stageLabel(s.name)}<${Icon} n="edit" /></button>`
+            : html`<span>${stageLabel(s.name)}</span>`}<span class="count">${byStage.get(s.id).length}</span>
+            ${colSum(byStage.get(s.id)) > 0 && html`<span class="col-sum" title=${tr('Offener Wert in „{name}“: {1}', { name: stageLabel(s.name), 1: eur(colSum(byStage.get(s.id))) })}>${eurKurz(colSum(byStage.get(s.id)))}</span>`}
+            <a class="icon-btn" href=${newHref(s)} title=${tr('Deal hinzufügen')} aria-label=${tr('Deal hinzufügen')}><${Icon} n="plus" /></a>
             ${editCols && colMenu(s)}`}
         </header>
         <div class="col-body">${cardList(s, byStage.get(s.id))}</div>
       </section>${adding?.afterId === s.id ? html`<section class="column col-new">${addForm}</section>` : null}`)}
-      ${editCols && !adding && html`<button type="button" class="col-add" onClick=${() => startAdd()} title="Spalte hinzufügen">
-        <${Icon} n="plus" />Spalte</button>`}
+      ${editCols && !adding && html`<button type="button" class="col-add" onClick=${() => startAdd()} title=${tr('Spalte hinzufügen')}>
+        <${Icon} n="plus" />${tr('Spalte')}</button>`}
     </div>
     ${removeSheet}
     ${archivSheet}
@@ -2975,17 +3002,17 @@ function ArchivSheet({ project, list }) {
     const wer = [idx.person.get(c.person_id)?.name, idx.org.get(c.org_id)?.name].filter(Boolean).join(' · ');
     rows.push(html`<a key=${c.id} class="row archiv-row" href=${`#/karte/${c.id}`}>
       <div class="row-main"><div class="row-title">${c.title}</div>
-        <div class="row-sub">${[st && !st.is_done ? st.name : '', wer, `zuletzt ${shortDate(c.updated_at)}`].filter(Boolean).join(' · ')}</div></div>
+        <div class="row-sub">${[st && !st.is_done ? stageLabel(st.name) : '', wer, tr('zuletzt {0}', { 0: shortDate(c.updated_at) })].filter(Boolean).join(' · ')}</div></div>
       <${CardBadges} card=${c} noAnswer />
     </a>`);
   });
-  return html`<${Sheet} title=${`Archiv ${project.name}`} onClose=${() => back(`#/board/${project.id}`)}>
-    <p class="muted small">Was 30 Tage unverändert in „Erledigt“ liegt, kommt jede Nacht hierher. Die Suche oben in der Leiste findet diese Deals auch.</p>
-    <div class="toolbar"><${SearchBox} value=${q} onInput=${setQ} placeholder="Archiv durchsuchen" /></div>
+  return html`<${Sheet} title=${tr('Archiv {name}', { name: project.name })} onClose=${() => back(`#/board/${project.id}`)}>
+    <p class="muted small">${tr('Was 30 Tage unverändert in „Erledigt“ liegt, kommt jede Nacht hierher. Die Suche oben in der Leiste findet diese Deals auch.')}</p>
+    <div class="toolbar"><${SearchBox} value=${q} onInput=${setQ} placeholder=${tr('Archiv durchsuchen')} /></div>
     <div class="list">
       ${rows}
-      ${hits.length > limit && html`<button class="btn ghost full" onClick=${() => setLimit(limit + 100)}>Weitere anzeigen</button>`}
-      ${hits.length === 0 && html`<p class="muted pad">${q ? 'Keine Treffer im Archiv.' : 'Das Archiv ist leer.'}</p>`}
+      ${hits.length > limit && html`<button class="btn ghost full" onClick=${() => setLimit(limit + 100)}>${tr('Weitere anzeigen')}</button>`}
+      ${hits.length === 0 && html`<p class="muted pad">${q ? tr('Keine Treffer im Archiv.') : tr('Das Archiv ist leer.')}</p>`}
     </div>
   <//>`;
 }
@@ -2996,7 +3023,7 @@ function ProjectShare({ project }) {
   const { isGuest, idx } = useApp();
   if (isGuest || !project || idx.ownsProject(project.id)) return null;
   const owner = idx.ownerOf(project.id);
-  return html`<div class="project-share"><span class="muted small"><${Icon} n="share" /> Geteilt von ${idx.userName.get(owner) || owner}</span></div>`;
+  return html`<div class="project-share"><span class="muted small"><${Icon} n="share" /> ${tr('Geteilt von')} ${idx.userName.get(owner) || owner}</span></div>`;
 }
 
 function CardBadges({ card, noAnswer }) {
@@ -3011,9 +3038,9 @@ function CardBadges({ card, noAnswer }) {
   const vk = idx.verkaufOf.get(card.id);
   if (!p && !a && !akt && !vk) return null;
   return html`<span class="badges">
-    ${vk && html`<span class=${'vk-badge ' + vk.status} title=${`Sales: ${VK[vk.status]}${vk.wert != null ? `, ${eur(vk.wert)}` : ''}`}>
+    ${vk && html`<span class=${'vk-badge ' + vk.status} title=${tr('Sales: {0}{1}', { 0: VK[vk.status], 1: vk.wert != null ? `, ${eur(vk.wert)}` : '' })}>
       ${vk.status === 'gewonnen' && html`<${Icon} n="check" />`}${vk.wert != null ? eurKurz(vk.wert) : VK[vk.status]}</span>`}
-    ${a && html`<span class="badge answer-badge" title=${`${a.from_name || a.from_email}: ${a.subject || 'ohne Betreff'}`}>Antwort da</span>`}
+    ${a && html`<span class="badge answer-badge" title=${`${a.from_name || a.from_email}: ${a.subject || tr('ohne Betreff')}`}>${tr('Antwort da')}</span>`}
     ${akt && html`<span class=${'akt-badge ' + ai.cls} title=${`${AKT[akt.art]?.label}${akt.titel ? `: ${akt.titel}` : ''}${mehr > 0 ? ` (dazu ${mehr} weitere)` : ''}`}>
       <${Icon} n=${AKT[akt.art]?.icon || 'bell'} />${ai.label}${aktZeit(akt) ? ` ${aktZeit(akt)}` : ''}</span>`}
     ${p && html`<span class=${'prio prio-' + card.priority}>${p.label}</span>`}
@@ -3027,17 +3054,17 @@ function TeamMarks({ card }) {
   const name = (e) => (e === me ? 'Du' : idx.userName.get(e) || e);
   const all = assigneesOf(card);
   const others = all.filter((e) => e !== me).map(name);
-  return html`${idx.mentionedMe(card) && html`<span class="badge mention-badge" title="Du wurdest in einer Notiz erwähnt">@ dich</span>`}
-    ${idx.isNew(card) && html`<span class="badge new" title="Jemand anderes hat seit deinem letzten Öffnen etwas geändert">Neu</span>`}
-    ${others.length > 0 && html`<span class="badge assignee" title=${`Zuständig: ${all.map(name).join(', ')}`}>${others.map((n) => n.split(' ')[0]).join(', ')}</span>`}`;
+  return html`${idx.mentionedMe(card) && html`<span class="badge mention-badge" title=${tr('Du wurdest in einer Notiz erwähnt')}>${tr('@ dich')}</span>`}
+    ${idx.isNew(card) && html`<span class="badge new" title=${tr('Jemand anderes hat seit deinem letzten Öffnen etwas geändert')}>${tr('Neu')}</span>`}
+    ${others.length > 0 && html`<span class="badge assignee" title=${tr('Zuständig: {0}', { 0: all.map(name).join(', ') })}>${others.map((n) => n.split(' ')[0]).join(', ')}</span>`}`;
 }
 
 // Board als Liste (v71): dieselben Deals mit denselben Filtern als sortierbare Tabelle, am Handy als Zeilen
 // mit „Sortieren“. Die Sortierung merkt sich das Gerät. Höchstens 100 Zeilen, dann „Alle anzeigen“.
 // Leere Werte (ohne Zuständige, ohne Aktivität, ohne Wert) stehen in beiden Richtungen hinten.
 const LISTE_SPALTEN = [
-  ['deal', 'Deal'], ['spalte', 'Spalte'], ['zustaendig', 'Zuständig'], ['naechste', 'Nächste Aktivität'],
-  ['dringlichkeit', 'Dringlichkeit'], ['wert', 'Wert'], ['geaendert', 'Geändert'],
+  ['deal', tr('Deal')], ['spalte', tr('Spalte')], ['zustaendig', tr('Zuständig')], ['naechste', tr('Nächste Aktivität')],
+  ['dringlichkeit', tr('Dringlichkeit')], ['wert', tr('Wert')], ['geaendert', tr('Geändert')],
 ];
 const LISTE_ABSTEIGEND = new Set(['wert', 'geaendert']);
 function DealListe({ list, cols, neuHref }) {
@@ -3070,11 +3097,11 @@ function DealListe({ list, cols, neuHref }) {
   const ariaSort = (k) => (k !== key ? 'none' : (LISTE_ABSTEIGEND.has(k) !== umgekehrt ? 'descending' : 'ascending'));
 
   const zelle = (c, k) => {
-    if (k === 'spalte') return idx.stage.get(c.stage_id)?.name || '';
-    if (k === 'zustaendig') return zust(c) || html`<span class="muted">Niemand</span>`;
+    if (k === 'spalte') return stageLabel(idx.stage.get(c.stage_id)?.name) || '';
+    if (k === 'zustaendig') return zust(c) || html`<span class="muted">${tr('Niemand')}</span>`;
     if (k === 'naechste') {
       const a = idx.nextAkt(c.id);
-      if (!a) return html`<span class="muted">Nichts geplant</span>`;
+      if (!a) return html`<span class="muted">${tr('Nichts geplant')}</span>`;
       const di = dueInfo(a.faellig);
       return html`<span class=${'akt-badge ' + (di?.cls || '')} title=${aktName(a)}><${Icon} n=${AKT[a.art]?.icon || 'bell'} />${di?.label}</span>
         <span class="liste-akt">${aktName(a)}</span>`;
@@ -3082,28 +3109,28 @@ function DealListe({ list, cols, neuHref }) {
     if (k === 'dringlichkeit') return PRIO[c.priority] ? html`<span class=${'prio prio-' + c.priority}>${PRIO[c.priority].label}</span>` : '';
     if (k === 'wert') {
       const v = idx.verkaufOf.get(c.id);
-      return v ? html`<span class=${'vk-badge ' + v.status} title=${`Sales: ${VK[v.status]}`}>${v.status === 'gewonnen' && html`<${Icon} n="check" />`}${v.wert != null ? eurKurz(v.wert) : VK[v.status]}</span>` : '';
+      return v ? html`<span class=${'vk-badge ' + v.status} title=${tr('Sales: {0}', { 0: VK[v.status] })}>${v.status === 'gewonnen' && html`<${Icon} n="check" />`}${v.wert != null ? eurKurz(v.wert) : VK[v.status]}</span>` : '';
     }
     if (k === 'geaendert') return relDate(c.updated_at);
     return '';
   };
   const unter = (c) => [idx.person.get(c.person_id)?.name, idx.org.get(c.org_id)?.name].filter(Boolean).join(' · ');
-  const mehr = sorted.length > shown.length && html`<button class="btn ghost sm full" onClick=${() => setAlle(true)}>Alle ${sorted.length} anzeigen</button>`;
-  const leerText = list.length === 0 && html`<p class="muted pad">Keine Deals.</p>`;
+  const mehr = sorted.length > shown.length && html`<button class="btn ghost sm full" onClick=${() => setAlle(true)}>${tr('Alle {n} anzeigen', { n: sorted.length })}</button>`;
+  const leerText = list.length === 0 && html`<p class="muted pad">${tr('Keine Deals.')}</p>`;
 
   if (isMobile) {
     return html`<div class="deal-liste mobil">
       <div class="liste-sort">
-        <label>Sortieren
+        <label>${tr('Sortieren')}
           <select value=${key} onChange=${(e) => setSort(e.target.value)}>
             ${spalten.map(([k, l]) => html`<option key=${k} value=${k}>${l}</option>`)}
           </select></label>
-        <button type="button" class="btn ghost sm" onClick=${() => pick(key)} aria-label="Reihenfolge umdrehen" title="Reihenfolge umdrehen">${pfeil(key)}</button>
+        <button type="button" class="btn ghost sm" onClick=${() => pick(key)} aria-label=${tr('Reihenfolge umdrehen')} title=${tr('Reihenfolge umdrehen')}>${pfeil(key)}</button>
       </div>
       ${shown.map((c) => html`<a key=${c.id} class="liste-zeile" href=${`#/karte/${c.id}`}>
         <span class="card-title">${c.title}</span>
         ${unter(c) && html`<span class="card-meta">${unter(c)}</span>`}
-        <span class="liste-zeile-foot"><span class="muted">${idx.stage.get(c.stage_id)?.name}</span><${CardBadges} card=${c} /></span>
+        <span class="liste-zeile-foot"><span class="muted">${stageLabel(idx.stage.get(c.stage_id)?.name)}</span><${CardBadges} card=${c} /></span>
       </a>`)}
       ${mehr}${leerText}
     </div>`;
@@ -3123,8 +3150,8 @@ function DealListe({ list, cols, neuHref }) {
       </tbody>
     </table>
     ${leerText}
-    <div class="liste-fuss">${mehr}${neuHref && html`<a class="btn sm" href=${neuHref}><${Icon} n="plus" />Neuer Deal</a>`}
-      <span class="muted small">${sorted.length === 1 ? '1 Deal' : `${sorted.length} Deals`}</span></div>
+    <div class="liste-fuss">${mehr}${neuHref && html`<a class="btn sm" href=${neuHref}><${Icon} n="plus" />${tr('Neuer Deal')}</a>`}
+      <span class="muted small">${sorted.length === 1 ? tr('1 Deal') : tr('{n} Deals', { n: sorted.length })}</span></div>
   </div>`;
 }
 
@@ -3140,10 +3167,10 @@ function CardItem({ card, dragging, onDragStart, onDragEnd }) {
     ${meta && html`<div class="card-meta">${meta}</div>`}
     ${(card.labels || []).length > 0 && html`<div class="card-labels">${card.labels.slice(0, 3).map((l) => html`<span class="chip" key=${l}>${l}</span>`)}</div>`}
     <div class="card-foot"><${CardBadges} card=${card} /><${TeamMarks} card=${card} />
-      ${idx.filesOf.get(card.id) > 0 && html`<span class="files-mark" title=${`${idx.filesOf.get(card.id)} ${idx.filesOf.get(card.id) === 1 ? 'Datei' : 'Dateien'}`}>
+      ${idx.filesOf.get(card.id) > 0 && html`<span class="files-mark" title=${`${idx.filesOf.get(card.id) === 1 ? tr('1 Datei') : tr('{0} Dateien', { 0: idx.filesOf.get(card.id) })}`}>
         <${Icon} n="clip" />${idx.filesOf.get(card.id)}</span>`}
       ${((idx.sharesOf.get(card.id) || []).length > 0 || (idx.projectSharesOf.get(card.project_id) || []).length > 0)
-        && html`<span class="shared-mark" title="Geteilt"><${Icon} n="share" /></span>`}
+        && html`<span class="shared-mark" title=${tr('Geteilt')}><${Icon} n="share" /></span>`}
       <span>${relDate(card.updated_at)}</span></div>
   </a>`;
 }
@@ -3177,7 +3204,7 @@ function useCardFiles(card) {
     setBusy(true);
     try {
       for (const f of list) {
-        if (f.size > 25e6) { actions.notify(`„${f.name}“ ist größer als 25 MB.`); continue; }
+        if (f.size > 25e6) { actions.notify(tr('„{name}“ ist größer als 25 MB.', { name: f.name })); continue; }
         await db.uploadFile(`${prefix}/${Date.now()}-${safeFileName(f.name)}`, f);
         await db.rpc('log_file', { cid: card.id, fname: f.name }).catch(() => {});
       }
@@ -3194,7 +3221,7 @@ function useCardFiles(card) {
     } catch (e) { if (w) w.close(); actions.fail(e); }
   }
   async function del(f) {
-    if (!confirm(`„${fileLabel(f.name)}“ löschen?`)) return;
+    if (!confirm(tr('„{0}“ löschen?', { 0: fileLabel(f.name) }))) return;
     try { await db.removeFile(`${prefix}/${f.name}`); await load(); } catch (e) { actions.fail(e); }
   }
   return { files, busy, upload, open, del };
@@ -3205,15 +3232,15 @@ function FilesPanel({ card, cf }) {
   const { files, busy, upload, open, del } = cf;
   const pick = (e) => { const list = [...e.target.files]; e.target.value = ''; upload(list); };
   return html`<section class="files">
-    <h3><${Icon} n="clip" />Dateien ${files && html`<span class="count">${files.length}</span>`}
-      <label class=${'btn sm' + (busy ? ' disabled' : '')}><${Icon} n="plus" />${busy ? 'Lädt hoch …' : 'Datei hinzufügen'}
+    <h3><${Icon} n="clip" />${tr('Dateien')} ${files && html`<span class="count">${files.length}</span>`}
+      <label class=${'btn sm' + (busy ? ' disabled' : '')}><${Icon} n="plus" />${busy ? tr('Lädt hoch …') : tr('Datei hinzufügen')}
         <input type="file" multiple hidden disabled=${busy} onChange=${pick} /></label></h3>
-    ${files === null ? html`<p class="muted small">Lädt …</p>`
-    : files.length === 0 ? html`<p class="files-empty">Word, PDF, Excel oder Fotos hierher ziehen oder „Datei hinzufügen“, bis 25 MB pro Datei.</p>`
+    ${files === null ? html`<p class="muted small">${tr('Lädt …')}</p>`
+    : files.length === 0 ? html`<p class="files-empty">${tr('Word, PDF, Excel oder Fotos hierher ziehen oder „Datei hinzufügen“, bis 25 MB pro Datei.')}</p>`
       : files.map((f) => html`<div class="file-row" key=${f.name}>
         <button type="button" class="file-open" onClick=${() => open(f)}><${Icon} n="file" /><span class="ell">${fileLabel(f.name)}</span></button>
         <span class="muted small">${fileSize(f.metadata?.size || 0)} · ${shortDate(f.created_at)}</span>
-        ${!isGuest && idx.ownsProject(card.project_id) && html`<button type="button" class="btn ghost xs danger" onClick=${() => del(f)}>Löschen</button>`}
+        ${!isGuest && idx.ownsProject(card.project_id) && html`<button type="button" class="btn ghost xs danger" onClick=${() => del(f)}>${tr('Löschen')}</button>`}
       </div>`)}
   </section>`;
 }
@@ -3222,41 +3249,41 @@ function FilesPanel({ card, cf }) {
 function historyText(e, idx) {
   const d = e.detail;
   switch (e.kind) {
-    case 'angelegt': return 'hat den Deal angelegt';
-    case 'spalte': return `hat ihn nach „${d}“ verschoben`;
-    case 'dringlichkeit': return d ? `hat die Dringlichkeit auf „${PRIO[d]?.label || d}“ gesetzt` : 'hat die Dringlichkeit entfernt';
-    case 'faellig': return d ? `hat „fällig am ${new Date(d + 'T12:00').toLocaleDateString('de-DE')}“ gesetzt` : 'hat die Fälligkeit entfernt';
-    case 'zustaendig': return d ? `hat ${idx.userName.get(d.toLowerCase()) || d} zuständig gemacht` : 'hat die Zuständigkeit entfernt';
-    case 'nicht_zustaendig': return `hat ${idx.userName.get((d || '').toLowerCase()) || d} als zuständig entfernt`;
-    case 'titel': return `hat den Titel geändert: „${d}“`;
-    case 'projekt': return `hat ihn in die Pipeline „${d}“ verschoben`;
-    case 'archiv': return d === 'ja' ? 'hat ihn archiviert' : 'hat ihn wiederhergestellt';
-    case 'notiz': return 'hat eine Notiz geschrieben';
-    case 'erwaehnung': return `hat ${idx.userName.get((d || '').toLowerCase()) || d} erwähnt`;
-    case 'datei': return `hat „${d}“ hochgeladen`;
+    case 'angelegt': return tr('hat den Deal angelegt');
+    case 'spalte': return tr('hat ihn nach „{d}“ verschoben', { d });
+    case 'dringlichkeit': return d ? tr('hat die Dringlichkeit auf „{0}“ gesetzt', { 0: PRIO[d]?.label || d }) : tr('hat die Dringlichkeit entfernt');
+    case 'faellig': return d ? tr('hat „fällig am {0}“ gesetzt', { 0: new Date(d + 'T12:00').toLocaleDateString(locale()) }) : tr('hat die Fälligkeit entfernt');
+    case 'zustaendig': return d ? tr('hat {0} zuständig gemacht', { 0: idx.userName.get(d.toLowerCase()) || d }) : tr('hat die Zuständigkeit entfernt');
+    case 'nicht_zustaendig': return tr('hat {0} als zuständig entfernt', { 0: idx.userName.get((d || '').toLowerCase()) || d });
+    case 'titel': return tr('hat den Titel geändert: „{d}“', { d });
+    case 'projekt': return tr('hat ihn in die Pipeline „{d}“ verschoben', { d });
+    case 'archiv': return d === 'ja' ? tr('hat ihn archiviert') : tr('hat ihn wiederhergestellt');
+    case 'notiz': return tr('hat eine Notiz geschrieben');
+    case 'erwaehnung': return tr('hat {0} erwähnt', { 0: idx.userName.get((d || '').toLowerCase()) || d });
+    case 'datei': return tr('hat „{d}“ hochgeladen', { d });
     // Aktivitäten (29_aktivitaeten.sql), detail „art|datum|text“ bzw. „art|text“
     case 'aktivitaet':
     case 'aktivitaet_verschoben': {
       const [art, tag, text] = String(d || '').split('|');
-      const was = text || AKT[art]?.label || 'Aktivität';
-      const wann = tag ? new Date(tag + 'T12:00').toLocaleDateString('de-DE') : '';
-      return e.kind === 'aktivitaet' ? `hat „${was}“ für ${wann} geplant` : `hat „${was}“ auf ${wann} verschoben`;
+      const was = text || AKT[art]?.label || tr('Aktivität');
+      const wann = tag ? new Date(tag + 'T12:00').toLocaleDateString(locale()) : '';
+      return e.kind === 'aktivitaet' ? tr('hat „{was}“ für {wann} geplant', { was, wann }) : tr('hat „{was}“ auf {wann} verschoben', { was, wann });
     }
     case 'aktivitaet_erledigt': {
       const [art, text] = String(d || '').split('|');
-      return `hat „${text || AKT[art]?.label || 'Aktivität'}“ erledigt`;
+      return tr('hat „{0}“ erledigt', { 0: text || AKT[art]?.label || tr('Aktivität') });
     }
     // Sales (32_verkauf.sql), detail „alt|neu“ bzw. „status|grund“
     case 'verkauf_wert': {
       const [alt, neu] = String(d || '').split('|');
-      if (!neu) return 'hat den Wert entfernt';
-      return alt ? `hat den Wert von ${eur(alt)} auf ${eur(neu)} geändert` : `hat den Wert auf ${eur(neu)} gesetzt`;
+      if (!neu) return tr('hat den Wert entfernt');
+      return alt ? tr('hat den Wert von {0} auf {1} geändert', { 0: eur(alt), 1: eur(neu) }) : tr('hat den Wert auf {0} gesetzt', { 0: eur(neu) });
     }
     case 'verkauf_status': {
       const [st, grund] = String(d || '').split('|');
-      if (st === 'gewonnen') return 'hat den Deal als gewonnen markiert';
-      if (st === 'verloren') return `hat den Deal als verloren markiert${grund ? `, Grund: „${grund}“` : ''}`;
-      return 'hat den Deal auf „In Bearbeitung“ gesetzt';
+      if (st === 'gewonnen') return tr('hat den Deal als gewonnen markiert');
+      if (st === 'verloren') return tr('hat den Deal als verloren markiert{0}', { 0: grund ? tr(', Grund: „{grund}“', { grund }) : '' });
+      return tr('hat den Deal auf „In Bearbeitung“ gesetzt');
     }
     default: return e.kind;
   }
@@ -3338,7 +3365,7 @@ function CardSheet({ id, query }) {
   const close = () => back(isGuest ? '#/geteilt' : card ? `#/board/${card.project_id}` : `#/board/${form.project_id}`);
 
   if (!isNew && !card) {
-    return html`<${Sheet} title="Deal" onClose=${close}><p class="muted">Diesen Deal gibt es nicht mehr.</p><//>`;
+    return html`<${Sheet} title=${tr('Deal')} onClose=${close}><p class="muted">${tr('Diesen Deal gibt es nicht mehr.')}</p><//>`;
   }
 
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
@@ -3381,7 +3408,7 @@ function CardSheet({ id, query }) {
   // wie in Pipedrive aus der laufenden Arbeit nach „Erledigt“, mit „Rückgängig“.
   async function pickStatus(st) {
     if (!card) { setNeuStatus(st); return; }
-    if (wertFalsch) { actions.notify('Beim Wert steht keine Zahl. Bitte z. B. 25.000 eintragen.'); return; }
+    if (wertFalsch) { actions.notify(tr('Beim Wert steht keine Zahl. Bitte z. B. 25.000 eintragen.')); return; }
     const before = vk ? { status: vk.status, wert: vk.wert, verlustgrund: vk.verlustgrund ?? null, abgeschlossen_am: vk.abgeschlossen_am ?? null } : null;
     try {
       await actions.saveVerkauf(card.id, { status: st, wert: wertNeu, ...(st === 'verloren' ? { verlustgrund: grundNeu } : {}) });
@@ -3399,8 +3426,8 @@ function CardSheet({ id, query }) {
     if (doneStage && prevStage !== doneStage.id && form.project_id === card.project_id) {
       set('stage_id', doneStage.id);
       await actions.patch('cards', card.id, { stage_id: doneStage.id });
-      actions.notify(`Als ${VK[st].toLowerCase()} markiert und nach „${doneStage.name}“ verschoben.`, undo);
-    } else actions.notify(`Als ${VK[st].toLowerCase()} markiert.`, undo);
+      actions.notify(tr('Als {0} markiert und nach „{name}“ verschoben.', { 0: VK[st].toLowerCase(), name: stageLabel(doneStage.name) }), undo);
+    } else actions.notify(tr('Als {0} markiert.', { 0: VK[st].toLowerCase() }), undo);
   }
   // Wert oder Grund beim Verlassen des Felds sichern
   function blurVk() {
@@ -3408,7 +3435,7 @@ function CardSheet({ id, query }) {
     if (card && vkDirty) saveVk(card.id).catch(() => {});
   }
   async function outOfSales() {
-    if (!confirm('Diesen Deal aus Sales nehmen? Wert und Status werden gelöscht, der Deal bleibt.')) return;
+    if (!confirm(tr('Diesen Deal aus Sales nehmen? Wert und Status werden gelöscht, der Deal bleibt.'))) return;
     try {
       await actions.removeVerkauf(card.id);
       setWertIn('');
@@ -3428,7 +3455,7 @@ function CardSheet({ id, query }) {
       setForm((f) => ({ ...f, stage_id: stageId }));
       await actions.patch('cards', card.id, { stage_id: stageId });
     }
-    actions.notify(`Wiedervorlage ${dueInfo(due)?.label || ''} angelegt.`);
+    actions.notify(tr('Wiedervorlage {0} angelegt.', { 0: dueInfo(due)?.label || '' }));
   }
   function pickPerson(pid) {
     const p = idx.person.get(pid);
@@ -3458,7 +3485,7 @@ function CardSheet({ id, query }) {
   // Zurück-Pfeil und Escape: Ungespeichertes nur nach Rückfrage verwerfen
   function leave() {
     const unsaved = (card ? dirty : !!form.title.trim()) || !!noteRef.current?.pending();
-    if (!unsaved || confirm('Ungespeicherte Änderungen verwerfen?')) close();
+    if (!unsaved || confirm(tr('Ungespeicherte Änderungen verwerfen?'))) close();
   }
   async function archive() {
     try { await actions.save('cards', { id: card.id, archived: !card.archived }); } catch { /* fail */ }
@@ -3487,16 +3514,16 @@ function CardSheet({ id, query }) {
     if (!list.includes(email)) return;
     const u = users.find((x) => x.email === email);
     if (!isGuest && ownProject && u && !idx.visibleFor(card, email)
-        && confirm(`${u.name} sieht diesen Deal noch nicht. Für ${u.name} freigeben?`)) {
+        && confirm(tr('{name} sieht diesen Deal noch nicht. Für {name} freigeben?', { name: u.name }))) {
       try {
         await actions.save('card_shares', { card_id: card.id, email });
-        actions.notify(`${u.name} sieht diesen Deal jetzt auch.`);
+        actions.notify(tr('{name} sieht diesen Deal jetzt auch.', { name: u.name }));
       } catch { /* fail */ }
     }
   }
   // Ich zuerst, dann alle anderen Nutzer nach Namen
   const assigneeOptions = [...users].sort((a, b) => (b.email === me) - (a.email === me) || a.name.localeCompare(b.name, 'de'))
-    .map((u) => ({ value: u.email, label: u.email === me ? `${u.name} (ich)` : u.name, short: u.email === me ? 'Ich' : u.name }));
+    .map((u) => ({ value: u.email, label: u.email === me ? `${u.name} (ich)` : u.name, short: u.email === me ? tr('Ich') : u.name }));
   const history = card ? idx.historyOf.get(card.id) || [] : [];
   const guestProjects = new Set(project_shares.filter((x) => x.email.toLowerCase() === me).map((x) => x.project_id));
   const person = idx.person.get(form.person_id);
@@ -3504,123 +3531,121 @@ function CardSheet({ id, query }) {
   const answer = card && !isGuest ? idx.answerOf.get(card.id) : null;
 
   const saveTop = html`<button type="button" class="btn primary sm" disabled=${busy || !form.title.trim()} onClick=${saveAll}
-    title="Deal und angefangene Notiz speichern und schließen">Speichern</button>`;
-  const headActions = html`${card && !isNew && html`<${ClaudeButton} prompt=${claudeAsk.deal(card)} cls="btn sm ghost" label="Claude" />`}${saveTop}`;
-  return html`<${Sheet} title=${isNew ? 'Neuer Deal' : 'Deal'} onClose=${leave} action=${headActions}>
+    title=${tr('Deal und angefangene Notiz speichern und schließen')}>${tr('Speichern')}</button>`;
+  const headActions = html`${card && !isNew && html`<${ClaudeButton} prompt=${claudeAsk.deal(card)} cls="btn sm ghost" label=${tr('Claude')} />`}${saveTop}`;
+  return html`<${Sheet} title=${isNew ? tr('Neuer Deal') : tr('Deal')} onClose=${leave} action=${headActions}>
     <div class="drop-zone" ...${dropProps}>
-    ${dropping && html`<div class="drop-hint"><${Icon} n="clip" />Dateien hier ablegen, sie hängen dann an „${card.title}“</div>`}
+    ${dropping && html`<div class="drop-hint"><${Icon} n="clip" />${tr('Dateien hier ablegen, sie hängen dann an „')}${card.title}“</div>`}
     <form class="form" id="deal-form" onSubmit=${submit}>
-      ${card?.archived && html`<div class="notice">Dieser Deal ist archiviert und erscheint nicht auf dem Board. Du findest ihn über die Suche oben
-        und im Archiv der Pipeline unter „Erledigt“. „Wiederherstellen“ unten holt ihn zurück.</div>`}
+      ${card?.archived && html`<div class="notice">${tr('Dieser Deal ist archiviert und erscheint nicht auf dem Board. Du findest ihn über die Suche oben und im Archiv der Pipeline unter „Erledigt“. „Wiederherstellen“ unten holt ihn zurück.')}</div>`}
       ${answer && html`<div class="notice answer-notice">
-        <strong>Antwort da:</strong> ${answer.from_name || answer.from_email} hat ${relDate(answer.sent_at).replace(/^\d/, 'am $&')} geschrieben,
-        „${answer.subject || 'ohne Betreff'}“. Der Hinweis verschwindet, sobald du den Deal änderst, eine Notiz schreibst oder antwortest.
+        <strong>${tr('Antwort da:')}</strong> ${tr('{name} hat {wann} geschrieben, „{betreff}“.', { name: answer.from_name || answer.from_email, wann: relDate(answer.sent_at).replace(/^\d/, tr('am $&')), betreff: answer.subject || tr('ohne Betreff') })}
+        ${tr('Der Hinweis verschwindet, sobald du den Deal änderst, eine Notiz schreibst oder antwortest.')}
         ${kannSenden && html`<div class="notice-actions"><a class="btn sm" href=${`#/mail/neu?antwort=${answer.email_id}`}
-          onClick=${(e) => { if (dirty && !confirm('Ungespeicherte Änderungen verwerfen?')) e.preventDefault(); }}><${Icon} n="reply" />Antworten</a></div>`}
+          onClick=${(e) => { if (dirty && !confirm(tr('Ungespeicherte Änderungen verwerfen?'))) e.preventDefault(); }}><${Icon} n="reply" />${tr('Antworten')}</a></div>`}
       </div>`}
       ${isGuest && !isNew ? html`<h2 class="ev-sheet-title">${form.title}</h2>` : html`
-      <label class="field"><span>Titel</span>
-        <textarea ref=${titleRef} rows="2" class="title-input" value=${form.title} placeholder="Was ist zu tun?"
+      <label class="field"><span>${tr('Titel')}</span>
+        <textarea ref=${titleRef} rows="2" class="title-input" value=${form.title} placeholder=${tr('Was ist zu tun?')}
           onInput=${(e) => set('title', e.target.value)}
           onKeyDown=${(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.target.form.requestSubmit(); } }}></textarea></label>`}
       <section class="deal-sec sec-ueberblick">
-        <h3 class="deal-sec-h">Überblick</h3>
+        <h3 class="deal-sec-h">${tr('Überblick')}</h3>
         ${isGuest && !isNew ? html`<p class="meta">${idx.project.get(form.project_id)?.name}</p>` : html`
-        ${card && !ownProject && html`<p class="muted small"><${Icon} n="share" /> Geteilt von ${idx.userName.get(idx.ownerOf(card.project_id)) || idx.ownerOf(card.project_id)}</p>`}
-        <label class="field"><span>Pipeline</span>
+        ${card && !ownProject && html`<p class="muted small"><${Icon} n="share" /> ${tr('Geteilt von')} ${idx.userName.get(idx.ownerOf(card.project_id)) || idx.ownerOf(card.project_id)}</p>`}
+        <label class="field"><span>${tr('Pipeline')}</span>
           <select value=${form.project_id} onChange=${(e) => changeProject(Number(e.target.value))}>
             ${[...projects, ...(card && !projects.some((p) => p.id === card.project_id) && idx.project.get(card.project_id)
       ? [idx.project.get(card.project_id)] : [])]
               .filter((p) => (isGuest ? guestProjects.has(p.id) : ownProject || p.id === card.project_id))
-              .map((p) => html`<option key=${p.id} value=${p.id}>${p.name}${p.archiviert ? ' (archiviert)' : ''}</option>`)}
+              .map((p) => html`<option key=${p.id} value=${p.id}>${p.name}${p.archiviert ? tr(' (archiviert)') : ''}</option>`)}
           </select></label>`}
-        <div class="field"><span>Spalte</span>
+        <div class="field"><span>${tr('Spalte')}</span>
           <div class="seg wrap">${projStages.map((s) => html`<button type="button" key=${s.id}
-            class=${'seg-btn' + (s.id === form.stage_id ? ' on' : '')} onClick=${() => pickStage(s.id)}>${s.name}</button>`)}</div>
+            class=${'seg-btn' + (s.id === form.stage_id ? ' on' : '')} onClick=${() => pickStage(s.id)}>${stageLabel(s.name)}</button>`)}</div>
         </div>
-        <div class="field"><span>Dringlichkeit</span>
+        <div class="field"><span>${tr('Dringlichkeit')}</span>
           <div class="seg">${Object.entries(PRIO).map(([k, p]) => html`<button type="button" key=${k}
             class=${'seg-btn prio-btn prio-' + k + (form.priority === k ? ' on' : '')}
             onClick=${() => set('priority', form.priority === k ? null : k)}>${p.label}</button>`)}</div>
         </div>
-        ${users.length > 1 && html`<div class="field"><span>Zuständig</span>
-          <${MultiPick} options=${assigneeOptions} value=${form.assignees} onToggle=${toggleAssignee} empty="Niemand" /></div>`}
-        ${isGuest ? html`${(person || org) && html`<div class="field"><span>Kontakt</span>
+        ${users.length > 1 && html`<div class="field"><span>${tr('Zuständig')}</span>
+          <${MultiPick} options=${assigneeOptions} value=${form.assignees} onToggle=${toggleAssignee} empty=${tr('Niemand')} /></div>`}
+        ${isGuest ? html`${(person || org) && html`<div class="field"><span>${tr('Kontakt')}</span>
           <p class="small">${[person?.name, org?.name].filter(Boolean).join(' · ')}</p>
           ${person && html`<${ContactActions} phones=${person.phones} emails=${person.emails} />`}</div>`}` : html`
-        <div class="field"><span>Kontakt</span>
-          <${Combobox} items=${persons} value=${form.person_id} onChange=${pickPerson} placeholder="Kontakt suchen oder neu anlegen"
+        <div class="field"><span>${tr('Kontakt')}</span>
+          <${Combobox} items=${persons} value=${form.person_id} onChange=${pickPerson} placeholder=${tr('Kontakt suchen oder neu anlegen')}
             label=${(p) => p.name} sub=${(p) => idx.org.get(p.org_id)?.name} href=${(p) => `#/kontakt/${p.id}`}
             onCreate=${async (name) => (await actions.save('persons', { name })).id} />
           ${person && (person.phones?.length > 0 || (kannSenden && card && person.emails?.[0])) && html`<div class="deal-contact-actions">
             ${(person.phones || []).filter((ph) => telHref(ph)).slice(0, 2).map((ph) => html`<a key=${ph} class="btn sm" href=${telHref(ph)} title=${`${person.name} anrufen`}>
-              <${Icon} n="phone" />${person.phones.filter((p) => telHref(p)).length > 1 ? ph : 'Anrufen'}</a>`)}
+              <${Icon} n="phone" />${person.phones.filter((p) => telHref(p)).length > 1 ? ph : tr('Anrufen')}</a>`)}
             ${kannSenden && card && person.emails?.[0] && html`<a class="btn sm" href=${`#/mail/neu?an=${encodeURIComponent(person.emails[0])}`}
-              onClick=${(e) => { if (dirty && !confirm('Ungespeicherte Änderungen verwerfen?')) e.preventDefault(); }}><${Icon} n="mail" />Mail schreiben</a>`}
+              onClick=${(e) => { if (dirty && !confirm(tr('Ungespeicherte Änderungen verwerfen?'))) e.preventDefault(); }}><${Icon} n="mail" />${tr('Mail schreiben')}</a>`}
           </div>`}</div>
-        <div class="field"><span>Firma</span>
-          <${Combobox} items=${organizations} value=${form.org_id} onChange=${(v) => set('org_id', v)} placeholder="Firma suchen oder neu anlegen"
+        <div class="field"><span>${tr('Firma')}</span>
+          <${Combobox} items=${organizations} value=${form.org_id} onChange=${(v) => set('org_id', v)} placeholder=${tr('Firma suchen oder neu anlegen')}
             label=${(o) => o.name} href=${(o) => `#/firma/${o.id}`}
             onCreate=${async (name) => (await actions.save('organizations', { name })).id} /></div>`}
-        <div class="field"><span>Labels</span><${InlineLabels} value=${form.labels} onChange=${setLabels} /></div>
-        ${card && ownProject && guests.length > 0 && html`<div class="field share-field"><span>Teilen</span>
+        <div class="field"><span>${tr('Labels')}</span><${InlineLabels} value=${form.labels} onChange=${setLabels} /></div>
+        ${card && ownProject && guests.length > 0 && html`<div class="field share-field"><span>${tr('Teilen')}</span>
           <div class="chips">${guests.map((u) => html`<button type="button" key=${u.email}
             class=${'chip toggle share' + (shares.some((x) => x.email.toLowerCase() === u.email) ? ' on' : '')}
             onClick=${() => toggleShare(u)}><${Icon} n="share" />${u.name}</button>`)}</div>
           <p class="muted small">${sharedNames.length
-      ? `${sharedNames.join(', ')} sieht diesen Deal und seine Notizen, außer denen mit Schloss. Mails, Meetings und andere Deals nicht.`
-      : 'Nur du siehst diesen Deal. Antippen, um ihn zu teilen.'}</p>
+      ? tr('{0} sieht diesen Deal und seine Notizen, außer denen mit Schloss. Mails, Meetings und andere Deals nicht.', { 0: sharedNames.join(', ') })
+      : tr('Nur du siehst diesen Deal. Antippen, um ihn zu teilen.')}</p>
         </div>`}
-        ${fromMeeting && html`<p class="meta">Aus dem Meeting <a href=${`#/meeting/${fromMeeting.id}`}>${fromMeeting.title}</a> vom ${shortDate(fromMeeting.held_at)}</p>`}
+        ${fromMeeting && html`<p class="meta">${tr('Aus dem Meeting')} <a href=${`#/meeting/${fromMeeting.id}`}>${fromMeeting.title}</a> ${tr('vom')} ${shortDate(fromMeeting.held_at)}</p>`}
       </section>
       ${!isGuest && html`<section class="deal-sec sec-wert">
-        <h3 class="deal-sec-h">Wert und Status</h3>
+        <h3 class="deal-sec-h">${tr('Wert und Status')}</h3>
         <div class="field-row vk-row">
-        <label class="field vk-wert"><span>Wert netto</span>
+        <label class="field vk-wert"><span>${tr('Wert netto')}</span>
           <div class="money-input">
             <input inputmode="decimal" value=${wertIn} placeholder="z. B. 25.000" aria-invalid=${wertFalsch ? 'true' : 'false'}
               onInput=${(e) => setWertIn(e.target.value)} onBlur=${blurVk}
               onKeyDown=${(e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }} />
             <span aria-hidden="true">€</span>
           </div></label>
-        <div class="field grow"><span>Sales</span>
+        <div class="field grow"><span>${tr('Sales')}</span>
           <div class="seg wrap">${VK_STATUS.map(([k, l]) => html`<button type="button" key=${k}
             class=${'seg-btn vk-btn vk-' + k + (vkStatus === k ? ' on' : '')} onClick=${() => pickStatus(k)}>${l}</button>`)}</div>
         </div>
       </div>
-      ${wertFalsch && html`<p class="small vk-fehler">Bitte eine Zahl eintragen, z. B. 25.000 oder 1,2 Mio.</p>`}
-      ${vkStatus === 'verloren' && html`<label class="field"><span>Grund für verloren</span>
-        <input value=${grundIn} placeholder="z. B. Preis, Zeitpunkt, anderer Anbieter" onInput=${(e) => setGrundIn(e.target.value)} onBlur=${blurVk}
+      ${wertFalsch && html`<p class="small vk-fehler">${tr('Bitte eine Zahl eintragen, z. B. 25.000 oder 1,2 Mio.')}</p>`}
+      ${vkStatus === 'verloren' && html`<label class="field"><span>${tr('Grund für verloren')}</span>
+        <input value=${grundIn} placeholder=${tr('z. B. Preis, Zeitpunkt, anderer Anbieter')} onInput=${(e) => setGrundIn(e.target.value)} onBlur=${blurVk}
           onKeyDown=${(e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }} /></label>`}
-      ${vk && html`<p class="muted small vk-meta">${vk.status === 'offen' ? 'Steht im Reiter Sales unter den offenen Deals.'
-        : `${VK[vk.status]} am`}
-        ${vk.status !== 'offen' && html`<input type="date" class="vk-datum" value=${vk.abgeschlossen_am || ''} aria-label="Abschlussdatum"
+      ${vk && html`<p class="muted small vk-meta">${vk.status === 'offen' ? tr('Steht im Reiter Sales unter den offenen Deals.')
+        : tr('{0} am', { 0: VK[vk.status] })}
+        ${vk.status !== 'offen' && html`<input type="date" class="vk-datum" value=${vk.abgeschlossen_am || ''} aria-label=${tr('Abschlussdatum')}
           onChange=${(e) => actions.saveVerkauf(card.id, { abgeschlossen_am: e.target.value || null }).catch(() => {})} />`}
-        <button type="button" class="btn link sm" onClick=${outOfSales}>Aus Sales nehmen</button></p>`}
+        <button type="button" class="btn link sm" onClick=${outOfSales}>${tr('Aus Sales nehmen')}</button></p>`}
       </section>`}
     </form>
     ${card && html`<${AktivitaetenPanel} cls="deal-sec sec-akt" list=${aktivitaeten.filter((a) => a.card_id === card.id)} neu=${{ card_id: card.id }}>
-      <div class="field wieder-field"><span>${toWait ? 'Warte auf Antwort, wieder vorlegen' : 'Wieder vorlegen'}</span>
-        <div class="seg wrap">${FOLLOW_STEPS.map(([d, l]) => html`<button type="button" key=${d} class="seg-btn" onClick=${() => followUp(d)}>in ${l}</button>`)}</div>
-        <p class="muted small">${toWait ? `Schiebt den Deal nach „${waitStage.name}“ und legt` : 'Legt'} eine Aktivität „Wiedervorlage“ an
-          oder verschiebt die vorhandene. Sie kommt rechtzeitig auf der Übersicht hoch.</p>
+      <div class="field wieder-field"><span>${toWait ? tr('Warte auf Antwort, wieder vorlegen') : tr('Wieder vorlegen')}</span>
+        <div class="seg wrap">${FOLLOW_STEPS.map(([d, l]) => html`<button type="button" key=${d} class="seg-btn" onClick=${() => followUp(d)}>${tr('in')} ${l}</button>`)}</div>
+        <p class="muted small">${toWait ? tr('Schiebt den Deal nach „{name}“ und legt', { name: stageLabel(waitStage.name) }) : tr('Legt')} ${tr('eine Aktivität „Wiedervorlage“ an oder verschiebt die vorhandene. Sie kommt rechtzeitig auf der Übersicht hoch.')}</p>
       </div>
     <//>`}
     ${card && html`<${NotesPanel} filter=${{ card_id: card.id }} pendingRef=${noteRef}
       defaults=${{ card_id: card.id, person_id: card.person_id, org_id: card.org_id }} />`}
     ${mailPeople.length > 0 && html`<${EmailsPanel} personIds=${mailPeople} />`}
     ${card ? html`<${FilesPanel} card=${card} cf=${cf} />`
-    : html`<p class="muted small"><${Icon} n="clip" /> Dateien kannst du anhängen, sobald der Deal angelegt ist.</p>`}
+    : html`<p class="muted small"><${Icon} n="clip" /> ${tr('Dateien kannst du anhängen, sobald der Deal angelegt ist.')}</p>`}
     <div class="deal-foot">
       <div class="form-actions">
-        <button class="btn primary" form="deal-form" disabled=${busy || !dirty || !form.title.trim()}>${isNew ? 'Anlegen' : 'Speichern'}</button>
+        <button class="btn primary" form="deal-form" disabled=${busy || !dirty || !form.title.trim()}>${isNew ? tr('Anlegen') : tr('Speichern')}</button>
         ${card && !isGuest && html`<span class="spacer"></span>
-          <button type="button" class="btn ghost" onClick=${archive}>${card.archived ? 'Wiederherstellen' : 'Archivieren'}</button>`}
+          <button type="button" class="btn ghost" onClick=${archive}>${card.archived ? tr('Wiederherstellen') : tr('Archivieren')}</button>`}
       </div>
-      ${card && html`<p class="meta">Angelegt ${fullDate(card.created_at)} · geändert ${relDate(card.updated_at)}</p>`}
-      ${history.length > 0 && html`<details class="more history"><summary>Verlauf <span class="count">${history.length}</span></summary>
+      ${card && html`<p class="meta">${tr('Angelegt')} ${fullDate(card.created_at)} ${tr('· geändert')} ${relDate(card.updated_at)}</p>`}
+      ${history.length > 0 && html`<details class="more history"><summary>${tr('Verlauf')} <span class="count">${history.length}</span></summary>
         ${history.map((e) => html`<div class="hist-row" key=${e.id}>
-          <span class="muted">${fullDate(e.at)}</span> <strong>${!e.actor ? 'System' : e.actor.toLowerCase() === me ? 'Du' : idx.userName.get(e.actor.toLowerCase()) || e.actor}</strong> ${historyText(e, idx)}</div>`)}
+          <span class="muted">${fullDate(e.at)}</span> <strong>${!e.actor ? tr('System') : e.actor.toLowerCase() === me ? 'Du' : idx.userName.get(e.actor.toLowerCase()) || e.actor}</strong> ${historyText(e, idx)}</div>`)}
       </details>`}
     </div>
     </div>
@@ -3662,7 +3687,7 @@ function AktivitaetenPanel({ list, neu, mitDeal = false, cls = '', children }) {
   }
   async function remove() {
     const a = list.find((x) => x.id === form.id);
-    if (!a || !confirm(`„${aktName(a)}“ löschen?`)) return;
+    if (!a || !confirm(tr('„{0}“ löschen?', { 0: aktName(a) }))) return;
     await actions.aktLoeschen(a);
     setForm(null);
   }
@@ -3679,33 +3704,33 @@ function AktivitaetenPanel({ list, neu, mitDeal = false, cls = '', children }) {
     return p && neu.person_id !== p.id ? html`<a class="akt-bezug" href=${`#/kontakt/${p.id}`} onClick=${(e) => e.stopPropagation()}>${p.name}</a>` : null;
   };
   return html`<section class=${'panel akt-panel' + (cls ? ' ' + cls : '')}>
-    <h3><${Icon} n="bell" />Aktivitäten ${offen.length > 0 && html`<span class="count">${offen.length}</span>`}
-      ${!form && html`<button type="button" class="btn sm ghost akt-add" onClick=${() => start()}><${Icon} n="plus" />Aktivität</button>`}</h3>
-    ${weiter && !form && html`<div class="akt-weiter"><span>Erledigt. Nächsten Schritt planen?</span>
-      <button type="button" class="btn sm primary" onClick=${() => { setWeiter(false); start(); }}>Planen</button>
-      <button type="button" class="btn sm link" onClick=${() => setWeiter(false)}>Nein</button></div>`}
+    <h3><${Icon} n="bell" />${tr('Aktivitäten')} ${offen.length > 0 && html`<span class="count">${offen.length}</span>`}
+      ${!form && html`<button type="button" class="btn sm ghost akt-add" onClick=${() => start()}><${Icon} n="plus" />${tr('Aktivität')}</button>`}</h3>
+    ${weiter && !form && html`<div class="akt-weiter"><span>${tr('Erledigt. Nächsten Schritt planen?')}</span>
+      <button type="button" class="btn sm primary" onClick=${() => { setWeiter(false); start(); }}>${tr('Planen')}</button>
+      <button type="button" class="btn sm link" onClick=${() => setWeiter(false)}>${tr('Nein')}</button></div>`}
     ${form && html`<div class="akt-form">
-      <div class="seg wrap" role="group" aria-label="Art">${AKT_ARTEN.map(([k, l, i]) => html`<button type="button" key=${k}
+      <div class="seg wrap" role="group" aria-label=${tr('Art')}>${AKT_ARTEN.map(([k, l, i]) => html`<button type="button" key=${k}
         class=${'seg-btn' + (form.art === k ? ' on' : '')} onClick=${() => set('art', k)}><${Icon} n=${i} />${l}</button>`)}</div>
       <div class="akt-when-pick">
         ${AKT_SCHRITTE.map(([d, l]) => html`<button type="button" key=${d} class=${'chip toggle' + (form.faellig === addDays(today, d) ? ' on' : '')}
           onClick=${() => set('faellig', addDays(today, d))}>${l}</button>`)}
-        <input type="date" value=${form.faellig} onInput=${(e) => set('faellig', e.target.value)} aria-label="Datum" />
-        <input type="time" value=${form.uhrzeit} onInput=${(e) => set('uhrzeit', e.target.value)} aria-label="Uhrzeit, wenn nötig" title="Uhrzeit, wenn nötig" />
+        <input type="date" value=${form.faellig} onInput=${(e) => set('faellig', e.target.value)} aria-label=${tr('Datum')} />
+        <input type="time" value=${form.uhrzeit} onInput=${(e) => set('uhrzeit', e.target.value)} aria-label=${tr('Uhrzeit, wenn nötig')} title=${tr('Uhrzeit, wenn nötig')} />
       </div>
       <input ref=${textRef} class="akt-text" value=${form.titel} onInput=${(e) => set('titel', e.target.value)} onKeyDown=${keys}
-        placeholder=${`Worum geht es? Leer heißt „${AKT[form.art]?.label}“`} />
+        placeholder=${tr('Worum geht es? Leer heißt „{0}“', { 0: AKT[form.art]?.label })} />
       <div class="form-actions">
-        <button type="button" class="btn primary sm" disabled=${busy || !form.faellig} onClick=${save}>${form.id ? 'Speichern' : 'Anlegen'}</button>
-        <button type="button" class="btn link sm" onClick=${() => setForm(null)}>Abbrechen</button>
-        ${form.id && html`<span class="spacer"></span><button type="button" class="btn ghost sm danger" onClick=${remove}>Löschen</button>`}
+        <button type="button" class="btn primary sm" disabled=${busy || !form.faellig} onClick=${save}>${form.id ? tr('Speichern') : tr('Anlegen')}</button>
+        <button type="button" class="btn link sm" onClick=${() => setForm(null)}>${tr('Abbrechen')}</button>
+        ${form.id && html`<span class="spacer"></span><button type="button" class="btn ghost sm danger" onClick=${remove}>${tr('Löschen')}</button>`}
       </div>
     </div>`}
     ${offen.map((a) => {
     const di = dueInfo(a.faellig);
     return html`<div class=${'akt-row' + (form?.id === a.id ? ' editing' : '')} key=${a.id}>
-        <button type="button" class="check" onClick=${() => done(a)} title="Erledigt" aria-label=${`${aktName(a)} erledigt`}><${Icon} n="check" /></button>
-        <button type="button" class="akt-main" onClick=${() => start(a)} title="Ändern">
+        <button type="button" class="check" onClick=${() => done(a)} title=${tr('Erledigt')} aria-label=${tr('{0} erledigt', { 0: aktName(a) })}><${Icon} n="check" /></button>
+        <button type="button" class="akt-main" onClick=${() => start(a)} title=${tr('Ändern')}>
           <span class="akt-ico"><${Icon} n=${AKT[a.art]?.icon || 'bell'} /></span>
           <span class="akt-title">${aktName(a)}</span>
           <span class=${'akt-when ' + (di?.cls || '')}>${di?.label}${aktZeit(a) ? ` ${aktZeit(a)}` : ''}</span>
@@ -3713,15 +3738,14 @@ function AktivitaetenPanel({ list, neu, mitDeal = false, cls = '', children }) {
         ${bezug(a)}
       </div>`;
   })}
-    ${!offen.length && !form && !weiter && html`<p class="muted small">Nichts geplant. Eine Aktivität ist der nächste Schritt mit Datum,
-      zum Beispiel eine Wiedervorlage oder ein Anruf. Fällige stehen auf der Übersicht.</p>`}
-    ${erledigt.length > 0 && html`<details class="more akt-done"><summary>Erledigt <span class="count">${erledigt.length}</span></summary>
+    ${!offen.length && !form && !weiter && html`<p class="muted small">${tr('Nichts geplant. Eine Aktivität ist der nächste Schritt mit Datum, zum Beispiel eine Wiedervorlage oder ein Anruf. Fällige stehen auf der Übersicht.')}</p>`}
+    ${erledigt.length > 0 && html`<details class="more akt-done"><summary>${tr('Erledigt')} <span class="count">${erledigt.length}</span></summary>
       ${erledigt.slice(0, 30).map((a) => html`<div class="akt-row done" key=${a.id}>
         <span class="akt-ico"><${Icon} n=${AKT[a.art]?.icon || 'bell'} /></span>
         <span class="akt-title">${aktName(a)}</span>
         <span class="muted small">${shortDate(a.erledigt_at)}</span>
         ${bezug(a)}
-        <button type="button" class="btn link sm" onClick=${() => actions.aktAendern(a, { erledigt_at: null, erledigt_von: null })}>Wieder öffnen</button>
+        <button type="button" class="btn link sm" onClick=${() => actions.aktAendern(a, { erledigt_at: null, erledigt_von: null })}>${tr('Wieder öffnen')}</button>
       </div>`)}
     </details>`}
     ${children}
@@ -3737,20 +3761,20 @@ function CardsPanel({ cards, newHref }) {
   const archivedCount = cards.length - active.length;
   const list = showArchived ? sorted : active;
   return html`<section class="panel">
-    <h3>Deals <span class="count">${active.length}</span>
-      <a class="icon-btn" href=${newHref} title="Deal hinzufügen" aria-label="Deal hinzufügen"><${Icon} n="plus" /></a></h3>
+    <h3>${tr('Deals')} <span class="count">${active.length}</span>
+      <a class="icon-btn" href=${newHref} title=${tr('Deal hinzufügen')} aria-label=${tr('Deal hinzufügen')}><${Icon} n="plus" /></a></h3>
     ${list.map((c) => {
     const st = idx.stage.get(c.stage_id);
     const pr = idx.project.get(c.project_id);
     return html`<a key=${c.id} class=${'mini-card' + (c.archived ? ' archived' : '') + (st?.is_done ? ' done' : '')}
         href=${`#/karte/${c.id}`} style=${`--pc:${pr?.color || '#888'}`}>
       <span class="mini-title">${c.title}</span>
-      <span class="mini-meta"><span class="dot"></span>${pr?.name} · ${st?.name}${c.archived ? ' · archiviert' : ''}</span>
+      <span class="mini-meta"><span class="dot"></span>${pr?.name} · ${st?.name}${c.archived ? tr(' · archiviert') : ''}</span>
     </a>`;
   })}
-    ${list.length === 0 && html`<p class="muted small">Keine Deals.</p>`}
+    ${list.length === 0 && html`<p class="muted small">${tr('Keine Deals.')}</p>`}
     ${archivedCount > 0 && html`<button class="btn link sm" onClick=${() => setShowArchived(!showArchived)}>
-      ${showArchived ? 'Archiv ausblenden' : `Archiv anzeigen (${archivedCount})`}</button>`}
+      ${showArchived ? tr('Archiv ausblenden') : tr('Archiv anzeigen ({archivedCount})', { archivedCount })}</button>`}
   </section>`;
 }
 
@@ -3779,16 +3803,16 @@ function GuestHome() {
     </a>`;
   };
   return html`<div class="page">
-    <${PageHead} title="Mit dir geteilt" count=${list.length} />
-    ${owners && html`<p class="muted small">Von ${owners}. Du kannst Notizen schreiben, Aktivitäten planen und Spalte, Dringlichkeit und Zuständigkeit ändern. In ganz geteilten Pipelines kannst du auch Deals anlegen.</p>`}
-    ${mine.length > 0 && html`<section class="panel"><h3>Für dich <span class="count">${mine.length}</span></h3>${mine.map(row)}</section>`}
+    <${PageHead} title=${tr('Mit dir geteilt')} count=${list.length} />
+    ${owners && html`<p class="muted small">${tr('Von')} ${owners}${tr('. Du kannst Notizen schreiben, Aktivitäten planen und Spalte, Dringlichkeit und Zuständigkeit ändern. In ganz geteilten Pipelines kannst du auch Deals anlegen.')}</p>`}
+    ${mine.length > 0 && html`<section class="panel"><h3>${tr('Für dich')} <span class="count">${mine.length}</span></h3>${mine.map(row)}</section>`}
     ${byProject.size === 0
-    ? html`<div class="empty-state"><h2>Noch nichts geteilt</h2><p class="muted">Sobald ein Deal mit dir geteilt wird, steht er hier.</p></div>`
+    ? html`<div class="empty-state"><h2>${tr('Noch nichts geteilt')}</h2><p class="muted">${tr('Sobald ein Deal mit dir geteilt wird, steht er hier.')}</p></div>`
     : [...byProject.entries()].map(([pid, cs]) => html`<section class="panel" key=${pid}>
-        <h3>${idx.project.get(pid)?.name || 'Pipeline'} <span class="count">${cs.length}</span>
-          ${fullProjects.has(pid) && html`<a class="icon-btn" href=${`#/karte/neu?projekt=${pid}`} title="Deal anlegen" aria-label="Deal anlegen"><${Icon} n="plus" /></a>`}</h3>
+        <h3>${idx.project.get(pid)?.name || tr('Pipeline')} <span class="count">${cs.length}</span>
+          ${fullProjects.has(pid) && html`<a class="icon-btn" href=${`#/karte/neu?projekt=${pid}`} title=${tr('Deal anlegen')} aria-label=${tr('Deal anlegen')}><${Icon} n="plus" /></a>`}</h3>
         ${cs.map(row)}
-        ${cs.length === 0 && html`<p class="muted small">Noch keine Deals.</p>`}
+        ${cs.length === 0 && html`<p class="muted small">${tr('Noch keine Deals.')}</p>`}
       </section>`)}
   </div>`;
 }
@@ -3855,9 +3879,9 @@ function NotesPanel({ filter, defaults, pendingRef }) {
       for (const email of mentions) {
         const u = users.find((x) => x.email === email);
         if (card && !isGuest && u && idx.ownsProject(card.project_id) && !idx.visibleFor(card, email)
-            && confirm(`${u.name} sieht diesen Deal noch nicht und bekommt die Erwähnung erst mit der Freigabe. Für ${u.name} freigeben?`)) {
+            && confirm(tr('{name} sieht diesen Deal noch nicht und bekommt die Erwähnung erst mit der Freigabe. Für {name} freigeben?', { name: u.name }))) {
           await actions.save('card_shares', { card_id: card.id, email });
-          actions.notify(`${u.name} sieht diesen Deal jetzt auch.`);
+          actions.notify(tr('{name} sieht diesen Deal jetzt auch.', { name: u.name }));
         }
       }
       actions.touched(defaults);
@@ -3875,24 +3899,24 @@ function NotesPanel({ filter, defaults, pendingRef }) {
   }
 
   return html`<section class="notes">
-    <h3>Notizen ${notes && html`<span class="count">${notes.length}</span>`}</h3>
+    <h3>${tr('Notizen')} ${notes && html`<span class="count">${notes.length}</span>`}</h3>
     <form class="note-new" onSubmit=${add}>
-      <textarea ref=${textRef} rows="3" placeholder=${filter.card_id && others.length ? 'Notiz schreiben … mit @Name erwähnst du jemanden' : 'Notiz schreiben …'}
+      <textarea ref=${textRef} rows="3" placeholder=${filter.card_id && others.length ? tr('Notiz schreiben … mit @Name erwähnst du jemanden') : tr('Notiz schreiben …')}
         value=${text} onInput=${(e) => setText(e.target.value)}
         onKeyDown=${(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) add(e); }}></textarea>
       ${filter.card_id && others.length > 0 && html`<div class="mention-row">
-        <span class="muted small">Erwähnen:</span>
+        <span class="muted small">${tr('Erwähnen:')}</span>
         ${others.map((u) => html`<button type="button" key=${u.email} class="chip" onClick=${() => insertMention(u)}>@${u.name.split(/\s+/)[0]}</button>`)}
       </div>`}
       <div class="note-new-actions">
-        ${!isGuest && filter.card_id && html`<label class="check-line small" title="Nur du siehst diese Notiz, alle anderen mit Zugriff auf den Deal nicht">
-          <input type="checkbox" checked=${priv} onChange=${(e) => setPriv(e.target.checked)} /><${Icon} n="lock" />Nur für mich</label>`}
-        ${!isMobile && html`<span class="hint">Strg + Enter speichert</span>`}
-        <button class="btn primary sm" disabled=${busy || !text.trim()}>Notiz speichern</button>
+        ${!isGuest && filter.card_id && html`<label class="check-line small" title=${tr('Nur du siehst diese Notiz, alle anderen mit Zugriff auf den Deal nicht')}>
+          <input type="checkbox" checked=${priv} onChange=${(e) => setPriv(e.target.checked)} /><${Icon} n="lock" />${tr('Nur für mich')}</label>`}
+        ${!isMobile && html`<span class="hint">${tr('Strg + Enter speichert')}</span>`}
+        <button class="btn primary sm" disabled=${busy || !text.trim()}>${tr('Notiz speichern')}</button>
       </div>
     </form>
     ${notes === null
-    ? html`<p class="muted small">Lädt …</p>`
+    ? html`<p class="muted small">${tr('Lädt …')}</p>`
     : notes.map((n) => html`<${NoteItem} key=${n.id} note=${n} showCard=${!filter.card_id} onSave=${update} onDelete=${remove} />`)}
   </section>`;
 }
@@ -3915,35 +3939,35 @@ function NoteItem({ note, showCard, onSave, onDelete }) {
     try { await onSave(note, textToHtml(text)); setEditing(false); } catch (e) { actions.fail(e); }
   }
   async function del() {
-    if (!confirm('Notiz löschen?')) return;
+    if (!confirm(tr('Notiz löschen?'))) return;
     try { await onDelete(note); } catch (e) { actions.fail(e); }
   }
 
   return html`<article class="note">
     <header class="note-head">
       <span>${fullDate(note.created_at)}</span>
-      ${note.source === 'meeting' && html`<span class="badge">Meeting</span>`}
-      ${note.source === 'claude' && html`<span class="badge">Claude</span>`}
+      ${note.source === 'meeting' && html`<span class="badge">${tr('Meeting')}</span>`}
+      ${note.source === 'claude' && html`<span class="badge">${tr('Claude')}</span>`}
       ${card && html`<a class="badge link" href=${`#/karte/${card.id}`} title=${card.title}>${card.title}</a>`}
       ${author && html`<span class="badge author">${author}</span>`}
-      ${note.private && html`<span class="badge private" title="Nur du siehst diese Notiz"><${Icon} n="lock" />Nur für mich</span>`}
+      ${note.private && html`<span class="badge private" title=${tr('Nur du siehst diese Notiz')}><${Icon} n="lock" />${tr('Nur für mich')}</span>`}
       <span class="spacer"></span>
-      ${!isGuest && mine && note.card_id && !editing && html`<button class="btn ghost xs" title=${note.private ? 'Für alle sichtbar machen, die den Deal sehen' : 'Nur für mich'}
+      ${!isGuest && mine && note.card_id && !editing && html`<button class="btn ghost xs" title=${note.private ? tr('Für alle sichtbar machen, die den Deal sehen') : tr('Nur für mich')}
         onClick=${async () => { try { await onSave(note, { private: !note.private }); } catch (e) { actions.fail(e); } }}>
-        ${note.private ? 'Freigeben' : html`<${Icon} n="lock" />`}</button>`}
+        ${note.private ? tr('Freigeben') : html`<${Icon} n="lock" />`}</button>`}
       ${!editing && note.source !== 'meeting' && mine && html`<button class="btn ghost xs"
-        onClick=${() => { setText(htmlToText(note.content)); setEditing(true); }}>Bearbeiten</button>`}
-      ${!isGuest && mine && html`<button class="btn ghost xs danger" onClick=${del}>Löschen</button>`}
+        onClick=${() => { setText(htmlToText(note.content)); setEditing(true); }}>${tr('Bearbeiten')}</button>`}
+      ${!isGuest && mine && html`<button class="btn ghost xs danger" onClick=${del}>${tr('Löschen')}</button>`}
     </header>
     ${editing ? html`<div class="note-edit">
         <textarea rows="5" value=${text} onInput=${(e) => setText(e.target.value)}></textarea>
         <div class="row-actions">
-          <button class="btn primary sm" onClick=${save} disabled=${!text.trim()}>Speichern</button>
-          <button class="btn ghost sm" onClick=${() => setEditing(false)}>Abbrechen</button>
+          <button class="btn primary sm" onClick=${save} disabled=${!text.trim()}>${tr('Speichern')}</button>
+          <button class="btn ghost sm" onClick=${() => setEditing(false)}>${tr('Abbrechen')}</button>
         </div>
       </div>` : html`
       <div class=${'note-body' + (long && !open ? ' clamped' : '')} dangerouslySetInnerHTML=${{ __html: clean }}></div>
-      ${long && html`<button class="btn link sm" onClick=${() => setOpen(!open)}>${open ? 'Weniger anzeigen' : 'Ganze Notiz anzeigen'}</button>`}`}
+      ${long && html`<button class="btn link sm" onClick=${() => setOpen(!open)}>${open ? tr('Weniger anzeigen') : tr('Ganze Notiz anzeigen')}</button>`}`}
   </article>`;
 }
 
@@ -3958,13 +3982,13 @@ const eventDay = (e) => (e.all_day ? e.start_at.slice(0, 10) : localDay(e.start_
 const addDays = (day, n) => localDay(Date.parse(day + 'T12:00:00') + n * 864e5);
 function dayLabel(day) {
   const diff = Math.round((Date.parse(day) - Date.parse(todayStr())) / 864e5);
-  if (diff === 0) return 'Heute';
-  if (diff === 1) return 'Morgen';
-  if (diff === -1) return 'Gestern';
-  return new Date(day + 'T00:00').toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
+  if (diff === 0) return tr('Heute');
+  if (diff === 1) return tr('Morgen');
+  if (diff === -1) return tr('Gestern');
+  return new Date(day + 'T00:00').toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long' });
 }
-const hm = (iso) => new Date(iso).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
-const timeRange = (e) => (e.all_day ? 'ganztägig' : e.end_at ? `${hm(e.start_at)}–${hm(e.end_at)}` : hm(e.start_at));
+const hm = (iso) => new Date(iso).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+const timeRange = (e) => (e.all_day ? tr('ganztägig') : e.end_at ? `${hm(e.start_at)}–${hm(e.end_at)}` : hm(e.start_at));
 const isPast = (e) => ts(e.end_at || e.start_at) < Date.now();
 
 function EventRow({ ev }) {
@@ -3977,11 +4001,11 @@ function EventRow({ ev }) {
       style=${`--cc:${ev.calendar_color || '#a9b4ae'}`} onClick=${open} onKeyDown=${(e) => { if (e.key === 'Enter') open(); }}>
     <div class="ev-time">${timeRange(ev).split('–').map((t, i) => html`<span key=${i} class=${i ? 'ev-bis' : 'ev-von'}>${i ? html`<span class="ev-strich">–</span>` : ''}${t}</span>`)}</div>
     <div class="ev-main">
-      <div class="ev-title">${ev.title}${ev.antwort === 'needsAction' && !isPast(ev) && html` <span class="badge einladung-badge">Einladung offen</span>`}</div>
+      <div class="ev-title">${ev.title}${ev.antwort === 'needsAction' && !isPast(ev) && html` <span class="badge einladung-badge">${tr('Einladung offen')}</span>`}</div>
       <div class="ev-meta"><span class="dot"></span>${cals.join(', ')}${who ? ' · ' + who : ''}</div>
     </div>
     ${ev.meet_url && !isPast(ev) && html`<a class="btn xs ev-join" href=${ev.meet_url} target="_blank" rel="noopener"
-      onClick=${(e) => e.stopPropagation()}><${Icon} n="video" />Beitreten</a>`}
+      onClick=${(e) => e.stopPropagation()}><${Icon} n="video" />${tr('Beitreten')}</a>`}
   </div>`;
 }
 
@@ -4004,7 +4028,7 @@ function EventDays({ list }) {
 // Wochenansicht wie in Google Kalender: Zeitraster, Termine als Blöcke, Linie für jetzt
 const WK_HOUR = 48; // Pixel pro Stunde
 const WK_DOW = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
-const MONTHS_SHORT = ['Jan.', 'Feb.', 'März', 'Apr.', 'Mai', 'Juni', 'Juli', 'Aug.', 'Sept.', 'Okt.', 'Nov.', 'Dez.'];
+const MONTHS_SHORT = [tr('Jan.'), tr('Feb.'), tr('März'), tr('Apr.'), tr('Mai'), tr('Juni'), tr('Juli'), tr('Aug.'), tr('Sept.'), tr('Okt.'), tr('Nov.'), tr('Dez.')];
 const dateOf = (day) => new Date(day + 'T12:00:00');
 const mondayOf = (day) => addDays(day, -((dateOf(day).getDay() + 6) % 7));
 function isoWeek(day) {
@@ -4016,7 +4040,7 @@ function isoWeek(day) {
 function rangeTitle(first, last) {
   const a = dateOf(first);
   const b = dateOf(last);
-  const month = (d) => d.toLocaleDateString('de-DE', { month: 'long' });
+  const month = (d) => d.toLocaleDateString(locale(), { month: 'long' });
   if (a.getMonth() === b.getMonth()) return `${month(a)} ${a.getFullYear()}`;
   const short = (d) => MONTHS_SHORT[d.getMonth()];
   return a.getFullYear() === b.getFullYear() ? `${short(a)} – ${short(b)} ${b.getFullYear()}`
@@ -4093,7 +4117,7 @@ function WeekView({ list, start, span }) {
           </div>`)}
         </div>
         ${allDay.length > 0 && html`<div class="wk-row wk-allday">
-          <div class="wk-gutter wk-adlabel">ganztägig</div>
+          <div class="wk-gutter wk-adlabel">${tr('ganztägig')}</div>
           ${days.map((d) => html`<div key=${d} class="wk-adcell">
             ${allDay.filter((e) => allDayCovers(e, d)).map((e) => html`<button key=${e.id} class=${'wk-ad' + einladungCls(e)}
               style=${`--cc:${e.calendar_color || '#a9b4ae'};color:${inkFor(e.calendar_color)}`} title=${e.title}
@@ -4137,13 +4161,13 @@ function MiniMonth({ first, span, onPick }) {
   const last = addDays(first, span - 1);
   return html`<div class="mini-month">
     <div class="mm-head">
-      <strong>${dateOf(month + '-01').toLocaleDateString('de-DE', { month: 'long', year: 'numeric' })}</strong>
+      <strong>${dateOf(month + '-01').toLocaleDateString(locale(), { month: 'long', year: 'numeric' })}</strong>
       <span class="spacer"></span>
-      <button class="icon-btn sm" aria-label="Voriger Monat" onClick=${() => shift(-1)}><${Icon} n="back" /></button>
-      <button class="icon-btn sm" aria-label="Nächster Monat" onClick=${() => shift(1)}><${Icon} n="next" /></button>
+      <button class="icon-btn sm" aria-label=${tr('Voriger Monat')} onClick=${() => shift(-1)}><${Icon} n="back" /></button>
+      <button class="icon-btn sm" aria-label=${tr('Nächster Monat')} onClick=${() => shift(1)}><${Icon} n="next" /></button>
     </div>
     <div class="mm-grid">
-      <span class="mm-kw"></span>${['M', 'D', 'M', 'D', 'F', 'S', 'S'].map((x, i) => html`<span key=${i} class="mm-dow">${x}</span>`)}
+      <span class="mm-kw"></span>${(getLang() === 'en' ? ['M', 'T', 'W', 'T', 'F', 'S', 'S'] : ['M', 'D', 'M', 'D', 'F', 'S', 'S']).map((x, i) => html`<span key=${i} class="mm-dow">${x}</span>`)}
       ${weeks.map((w) => html`<span key=${'k' + w[0]} class="mm-kw">${isoWeek(w[0])}</span>
         ${w.map((d) => html`<button key=${d} onClick=${() => onPick(d)}
           class=${['mm-day', d.slice(0, 7) !== month && 'other', d === today && 'today', d >= first && d <= last && 'sel'].filter(Boolean).join(' ')}>
@@ -4191,36 +4215,36 @@ function CalendarPage() {
     onClick=${() => toggle(name)}><span class="dot"></span>${name}</button>`)}`;
 
   if (idx.events.length === 0) {
-    return html`<div class="page"><${PageHead} title="Kalender" />
-      <div class="empty-state"><h2>Noch keine Termine</h2><p class="muted">Sobald der Kalender-Abgleich eingerichtet ist, stehen hier alle Termine aus deinen Kalendern.</p></div></div>`;
+    return html`<div class="page"><${PageHead} title=${tr('Kalender')} />
+      <div class="empty-state"><h2>${tr('Noch keine Termine')}</h2><p class="muted">${tr('Sobald der Kalender-Abgleich eingerichtet ist, stehen hier alle Termine aus deinen Kalendern.')}</p></div></div>`;
   }
   return html`<div class="page cal-page">
     <div class="cal-toolbar">
       ${view === 'woche' ? html`
-        <button class="btn sm" onClick=${() => setAnchor(null)}>Heute</button>
-        <button class="icon-btn" aria-label="Zurück" onClick=${() => setAnchor(addDays(first, -span))}><${Icon} n="back" /></button>
-        <button class="icon-btn" aria-label="Weiter" onClick=${() => setAnchor(addDays(first, span))}><${Icon} n="next" /></button>
+        <button class="btn sm" onClick=${() => setAnchor(null)}>${tr('Heute')}</button>
+        <button class="icon-btn" aria-label=${tr('Zurück')} onClick=${() => setAnchor(addDays(first, -span))}><${Icon} n="back" /></button>
+        <button class="icon-btn" aria-label=${tr('Weiter')} onClick=${() => setAnchor(addDays(first, span))}><${Icon} n="next" /></button>
         <h1 class="cal-title">${rangeTitle(first, last)}</h1>
-        ${!isMobile && html`<span class="badge">KW ${isoWeek(first)}</span>`}`
-    : html`<h1 class="cal-title">Termine</h1><span class="count">${list.length}</span>
-        <button class="btn ghost sm" onClick=${() => setWithPast(!withPast)}>${withPast ? 'Ab heute' : 'Letzte 30 Tage'}</button>`}
+        ${!isMobile && html`<span class="badge">${tr('KW')} ${isoWeek(first)}</span>`}`
+    : html`<h1 class="cal-title">${tr('Termine')}</h1><span class="count">${list.length}</span>
+        <button class="btn ghost sm" onClick=${() => setWithPast(!withPast)}>${withPast ? tr('Ab heute') : tr('Letzte 30 Tage')}</button>`}
       <span class="spacer"></span>
-      <a class="btn primary sm" href="#/termin/neu"><${Icon} n="plus" />Termin</a>
+      <a class="btn primary sm" href="#/termin/neu"><${Icon} n="plus" />${tr('Termin')}</a>
       <div class="seg small">
-        <button class=${'seg-btn' + (view === 'woche' ? ' on' : '')} onClick=${() => pickView('woche')}>${isMobile ? '3 Tage' : 'Woche'}</button>
-        <button class=${'seg-btn' + (view === 'liste' ? ' on' : '')} onClick=${() => pickView('liste')}>Liste</button>
+        <button class=${'seg-btn' + (view === 'woche' ? ' on' : '')} onClick=${() => pickView('woche')}>${isMobile ? tr('3 Tage') : tr('Woche')}</button>
+        <button class=${'seg-btn' + (view === 'liste' ? ' on' : '')} onClick=${() => pickView('liste')}>${tr('Liste')}</button>
       </div>
     </div>
     <div class="cal-layout">
       <aside class="cal-side">
         <${MiniMonth} first=${first} span=${view === 'woche' ? span : 0} onPick=${pick} />
-        <h3 class="cal-side-title">Kalender</h3>
+        <h3 class="cal-side-title">${tr('Kalender')}</h3>
         <div class="cal-side-list">${calendarToggles}</div>
       </aside>
       <div class="cal-main">
         ${calendars.length > 0 && html`<div class="label-filter cal-chips">${calendarToggles}</div>`}
         ${view === 'woche' ? html`<${WeekView} list=${weekList} start=${first} span=${span} />`
-    : html`<div class="tile ev-list"><${EventDays} list=${list} />${list.length === 0 && html`<p class="muted small">Keine Termine im gewählten Zeitraum.</p>`}</div>`}
+    : html`<div class="tile ev-list"><${EventDays} list=${list} />${list.length === 0 && html`<p class="muted small">${tr('Keine Termine im gewählten Zeitraum.')}</p>`}</div>`}
       </div>
     </div>
   </div>`;
@@ -4331,42 +4355,42 @@ function NewEventSheet({ query }) {
         ort: location.trim(), beschreibung: details.trim(), meet,
       });
       await actions.load();
-      actions.notify(guests.length ? 'Termin angelegt, die Einladungen sind raus.' : 'Termin angelegt.');
+      actions.notify(guests.length ? tr('Termin angelegt, die Einladungen sind raus.') : tr('Termin angelegt.'));
       close();
     } catch (e) { actions.fail(e); setBusy(false); }
   }
 
-  return html`<${Sheet} title="Neuer Termin" onClose=${close}>
+  return html`<${Sheet} title=${tr('Neuer Termin')} onClose=${close}>
     <form class="form" onSubmit=${(e) => e.preventDefault()}>
-      <label class="field"><span>Titel</span>
-        <input value=${title} onInput=${(e) => setTitle(e.target.value)} placeholder="z. B. Erstgespräch Musterfirma" required /></label>
+      <label class="field"><span>${tr('Titel')}</span>
+        <input value=${title} onInput=${(e) => setTitle(e.target.value)} placeholder=${tr('z. B. Erstgespräch Musterfirma')} required /></label>
       <div class="field-row">
-        <label class="field grow"><span>Datum</span><input type="date" value=${day} onInput=${(e) => setDay(e.target.value)} required /></label>
-        <label class="field"><span>Von</span><input type="time" step="900" value=${from} onInput=${(e) => setFrom(e.target.value)} required /></label>
-        <label class="field"><span>Bis</span><input type="time" step="900" value=${until} onInput=${(e) => setUntil(e.target.value)} /></label>
+        <label class="field grow"><span>${tr('Datum')}</span><input type="date" value=${day} onInput=${(e) => setDay(e.target.value)} required /></label>
+        <label class="field"><span>${tr('Von')}</span><input type="time" step="900" value=${from} onInput=${(e) => setFrom(e.target.value)} required /></label>
+        <label class="field"><span>${tr('Bis')}</span><input type="time" step="900" value=${until} onInput=${(e) => setUntil(e.target.value)} /></label>
       </div>
-      <div class="field"><span>Gäste</span>
+      <div class="field"><span>${tr('Gäste')}</span>
         ${guests.length > 0 && html`<div class="participants">${guests.map((g) => html`<span class="chip person" key=${g.email}>
           ${g.name || g.email}<button type="button" class="chip-x" aria-label=${`${g.email} entfernen`}
             onClick=${() => setGuests(guests.filter((x) => x.email !== g.email))}>×</button></span>`)}</div>`}
         <${Combobox} items=${withMail} value=${null} label=${(p) => p.name} sub=${(p) => p.emails[0]}
-          placeholder="Kontakt suchen" onChange=${(id) => { const p = idx.person.get(id); if (p) addGuest(p.emails[0], p.name); }} />
-        <input type="email" value=${extra} placeholder="oder Mailadresse eintippen und Enter" onInput=${(e) => setExtra(e.target.value)}
+          placeholder=${tr('Kontakt suchen')} onChange=${(id) => { const p = idx.person.get(id); if (p) addGuest(p.emails[0], p.name); }} />
+        <input type="email" value=${extra} placeholder=${tr('oder Mailadresse eintippen und Enter')} onInput=${(e) => setExtra(e.target.value)}
           onKeyDown=${(e) => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addExtra(); } }} onBlur=${addExtra} />
       </div>
-      <label class="field"><span>Ort (optional)</span><input value=${location} onInput=${(e) => setLocation(e.target.value)} /></label>
-      <label class="field"><span>Beschreibung (optional)</span>
+      <label class="field"><span>${tr('Ort (optional)')}</span><input value=${location} onInput=${(e) => setLocation(e.target.value)} /></label>
+      <label class="field"><span>${tr('Beschreibung (optional)')}</span>
         <textarea rows="3" value=${details} onInput=${(e) => setDetails(e.target.value)}></textarea></label>
-      <label class="check-line"><input type="checkbox" checked=${meet} onChange=${(e) => setMeet(e.target.checked)} /> Google Meet hinzufügen</label>
-      <label class="field"><span>Einladen aus Kalender</span>
+      <label class="check-line"><input type="checkbox" checked=${meet} onChange=${(e) => setMeet(e.target.checked)} /> ${tr('Google Meet hinzufügen')}</label>
+      <label class="field"><span>${tr('Einladen aus Kalender')}</span>
         <select value=${account} onChange=${(e) => { selbstGewaehlt.current = true; setAccount(e.target.value); }}>
           ${accounts.map(([id, name]) => html`<option key=${id} value=${id}>${name} (${id})</option>`)}
-          <option value="">Konto, das im Browser angemeldet ist</option>
+          <option value="">${tr('Konto, das im Browser angemeldet ist')}</option>
         </select></label>
-      <button type="button" class="btn primary full" disabled=${!valid || busy} onClick=${submit}><${Icon} n="calendar" />${busy ? 'Legt an …'
-    : !direkt ? 'In Google Kalender öffnen' : guests.length ? 'Anlegen und einladen' : 'Termin anlegen'}</button>
-      ${direkt ? html`<p class="muted small">Der Termin kommt direkt in diesen Kalender. Gäste bekommen die Einladung von Google per Mail.</p>`
-    : html`<p class="muted small">Google Kalender öffnet sich mit allem ausgefüllt. Dort auf „Speichern“ klicken, dann verschickt Google die Einladungen. Fehlt der Meet-Link, dort „Google Meet-Videokonferenz hinzufügen“ wählen. Im CRM erscheint der Termin nach dem nächsten Abgleich, meist nach wenigen Minuten.</p>`}
+      <button type="button" class="btn primary full" disabled=${!valid || busy} onClick=${submit}><${Icon} n="calendar" />${busy ? tr('Legt an …')
+    : !direkt ? tr('In Google Kalender öffnen') : guests.length ? tr('Anlegen und einladen') : tr('Termin anlegen')}</button>
+      ${direkt ? html`<p class="muted small">${tr('Der Termin kommt direkt in diesen Kalender. Gäste bekommen die Einladung von Google per Mail.')}</p>`
+    : html`<p class="muted small">${tr('Google Kalender öffnet sich mit allem ausgefüllt. Dort auf „Speichern“ klicken, dann verschickt Google die Einladungen. Fehlt der Meet-Link, dort „Google Meet-Videokonferenz hinzufügen“ wählen. Im CRM erscheint der Termin nach dem nächsten Abgleich, meist nach wenigen Minuten.')}</p>`}
     </form>
   <//>`;
 }
@@ -4376,9 +4400,9 @@ function TodayEvents() {
   const today = todayStr();
   const tomorrow = addDays(today, 1);
   const list = idx.events.filter((e) => eventDay(e) === today || eventDay(e) === tomorrow);
-  return html`<${Tile} id="termine" title=${html`Termine heute und morgen <span class="count">${list.length}</span>`}>
-    ${list.length > 0 ? html`<${EventDays} list=${list} />` : html`<p class="muted small">${idx.events.length ? 'Heute und morgen keine Termine.' : 'Noch keine Kalender verbunden.'}</p>`}
-    <a class="btn link sm" href="#/kalender">Zum Kalender</a>
+  return html`<${Tile} id="termine" title=${html`${tr('Termine heute und morgen')} <span class="count">${list.length}</span>`}>
+    ${list.length > 0 ? html`<${EventDays} list=${list} />` : html`<p class="muted small">${idx.events.length ? tr('Heute und morgen keine Termine.') : tr('Noch keine Kalender verbunden.')}</p>`}
+    <a class="btn link sm" href="#/kalender">${tr('Zum Kalender')}</a>
   <//>`;
 }
 
@@ -4387,35 +4411,36 @@ function TodayEvents() {
 const webLink = (u) => (/^https?:\/\//i.test(u || '') ? u : null);
 const ANTWORTEN = { accepted: 'ja', declined: 'nein', tentative: 'vielleicht', needsAction: 'offen' };
 const ANTWORT_RANG = { accepted: 0, tentative: 1, needsAction: 2, declined: 3 };
-const mehrzahl = (n, eins, viele) => `${n} ${n === 1 ? eins : viele}`;
+// eins und viele sind ganze Wendungen, {n} steht für die Zahl (v80, für Englisch)
+const mehrzahl = (n, eins, viele) => (n === 1 ? eins : viele).replace('{n}', n);
 function vorherText(m) {
-  if (m === 0) return 'Beim Start';
-  if (m % 10080 === 0) return `${mehrzahl(m / 10080, 'Woche', 'Wochen')} vorher`;
-  if (m % 1440 === 0) return `${mehrzahl(m / 1440, 'Tag', 'Tage')} vorher`;
-  if (m % 60 === 0) return `${mehrzahl(m / 60, 'Stunde', 'Stunden')} vorher`;
-  return `${mehrzahl(m, 'Minute', 'Minuten')} vorher`;
+  if (m === 0) return tr('Beim Start');
+  if (m % 10080 === 0) return `${mehrzahl(m / 10080, tr('1 Woche'), tr('{n} Wochen'))} vorher`;
+  if (m % 1440 === 0) return `${mehrzahl(m / 1440, tr('1 Tag'), tr('{n} Tage'))} vorher`;
+  if (m % 60 === 0) return `${mehrzahl(m / 60, tr('1 Stunde'), tr('{n} Stunden'))} vorher`;
+  return `${mehrzahl(m, tr('1 Minute'), tr('{n} Minuten'))} vorher`;
 }
 function konferenzName(url, name) {
-  if (/meet\.google\./i.test(url)) return 'Google Meet';
-  if (/zoom\.us/i.test(url)) return 'Zoom';
-  if (/teams\.microsoft\./i.test(url)) return 'Microsoft Teams';
-  return name || 'Videokonferenz';
+  if (/meet\.google\./i.test(url)) return tr('Google Meet');
+  if (/zoom\.us/i.test(url)) return tr('Zoom');
+  if (/teams\.microsoft\./i.test(url)) return tr('Microsoft Teams');
+  return name || tr('Videokonferenz');
 }
 // „Freitag, 6. November · 11:40 bis 12:10“. Bei ganztägigen Terminen nennt Google als Ende den ersten Tag danach
 function eventWhen(ev) {
-  const tag = (d) => d.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long',
+  const tag = (d) => d.toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long',
     ...(d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) });
   if (ev.all_day) {
     const von = new Date(`${ev.start_at.slice(0, 10)}T12:00`);
     const bis = ev.end_at ? new Date(`${ev.end_at.slice(0, 10)}T12:00`) : null;
     if (bis) bis.setDate(bis.getDate() - 1);
-    return bis && bis > von ? `${tag(von)} bis ${tag(bis)}` : tag(von);
+    return bis && bis > von ? tr('{0} bis {1}', { 0: tag(von), 1: tag(bis) }) : tag(von);
   }
   const von = new Date(ev.start_at);
   if (!ev.end_at) return `${tag(von)} · ${hm(ev.start_at)}`;
   const bis = new Date(ev.end_at);
-  return localDay(von) === localDay(bis) ? `${tag(von)} · ${hm(ev.start_at)} bis ${hm(ev.end_at)}`
-    : `${tag(von)}, ${hm(ev.start_at)} bis ${tag(bis)}, ${hm(ev.end_at)}`;
+  return localDay(von) === localDay(bis) ? tr('{0} · {1} bis {2}', { 0: tag(von), 1: hm(ev.start_at), 2: hm(ev.end_at) })
+    : tr('{0}, {1} bis {2}, {3}', { 0: tag(von), 1: hm(ev.start_at), 2: tag(bis), 3: hm(ev.end_at) });
 }
 function GevRow({ icon, side, children }) {
   return html`<div class="gev-row"><span class="gev-ico"><${Icon} n=${icon} /></span>
@@ -4431,7 +4456,7 @@ function EventSheet({ event: ev }) {
     if (ev) db.get('events', ev.id).then(setFull).catch(() => setFull({}));
   }, [ev?.id]);
   const close = () => back('#/kalender');
-  if (!ev) return html`<${Sheet} title="Termin" onClose=${close}><p class="muted">Diesen Termin gibt es nicht mehr.</p><//>`;
+  if (!ev) return html`<${Sheet} title=${tr('Termin')} onClose=${close}><p class="muted">${tr('Diesen Termin gibt es nicht mehr.')}</p><//>`;
 
   const byMail = new Map();
   persons.forEach((p) => (p.emails || []).forEach((m) => byMail.set(m.toLowerCase(), p)));
@@ -4458,12 +4483,12 @@ function EventSheet({ event: ev }) {
     && (!ev.organizer || ev.organizer.toLowerCase() === ev.calendar_id.toLowerCase());
   async function absagen() {
     const n = (ev.attendees || []).filter((a) => a.toLowerCase() !== ev.calendar_id.toLowerCase()).length;
-    if (!confirm(`„${ev.title}“ absagen?${n ? ` ${n === 1 ? 'Der Gast bekommt' : `${n} Gäste bekommen`} eine Absage von Google.` : ''}`)) return;
+    if (!confirm(tr('„{title}“ absagen?{1}', { title: ev.title, 1: n ? tr(' {0} eine Absage von Google.', { 0: n === 1 ? tr('Der Gast bekommt') : tr('{n} Gäste bekommen', { n }) }) : '' }))) return;
     setBusy(true);
     try {
       await db.terminAbsagen({ von: ev.calendar_id, event_id: full.event_id });
       await actions.load();
-      actions.notify('Termin abgesagt.');
+      actions.notify(tr('Termin abgesagt.'));
       close();
     } catch (e) { actions.fail(e); setBusy(false); }
   }
@@ -4480,7 +4505,7 @@ function EventSheet({ event: ev }) {
       const neu = await db.get('events', ev.id).catch(() => null);
       if (neu) setFull(neu);
       await actions.load();
-      actions.notify(`${{ accepted: 'Zugesagt', tentative: 'Mit Vielleicht geantwortet', declined: 'Abgesagt' }[a]}, Google gibt dem Organisator Bescheid.`);
+      actions.notify(tr('{0}, Google gibt dem Organisator Bescheid.', { 0: { accepted: tr('Zugesagt'), tentative: tr('Mit Vielleicht geantwortet'), declined: tr('Abgesagt') }[a] }));
     } catch (e) { actions.fail(e); } finally { setBusy(false); }
   }
 
@@ -4503,68 +4528,68 @@ function EventSheet({ event: ev }) {
     ? `#/mail/neu?an=${encodeURIComponent(fremde.join(', '))}&betreff=${encodeURIComponent(ev.title)}`
     : `mailto:${fremde.join(',')}?subject=${encodeURIComponent(ev.title)}`;
 
-  return html`<${Sheet} title="Termin" onClose=${close} action=${html`
-      ${ev.html_link && html`<a class="icon-btn" href=${ev.html_link} target="_blank" rel="noopener" title="Im Google Kalender bearbeiten" aria-label="Im Google Kalender bearbeiten"><${Icon} n="edit" /></a>`}
-      ${kannAbsagen && html`<button type="button" class="icon-btn" disabled=${busy} onClick=${absagen} title=${busy ? 'Sagt ab …' : 'Termin absagen'} aria-label="Termin absagen"><${Icon} n="trash" /></button>`}`}>
+  return html`<${Sheet} title=${tr('Termin')} onClose=${close} action=${html`
+      ${ev.html_link && html`<a class="icon-btn" href=${ev.html_link} target="_blank" rel="noopener" title=${tr('Im Google Kalender bearbeiten')} aria-label=${tr('Im Google Kalender bearbeiten')}><${Icon} n="edit" /></a>`}
+      ${kannAbsagen && html`<button type="button" class="icon-btn" disabled=${busy} onClick=${absagen} title=${busy ? tr('Sagt ab …') : tr('Termin absagen')} aria-label=${tr('Termin absagen')}><${Icon} n="trash" /></button>`}`}>
     <div class="gev">
       <div class="gev-row gev-head">
         <span class="gev-ico"><span class="gev-swatch" style=${`--cc:${ev.calendar_color || '#a9b4ae'}`}></span></span>
         <div class="gev-main">
           <h2 class="gev-title">${ev.title}</h2>
           <p class="gev-when">${eventWhen(ev)}</p>
-          ${d.serie && html`<p class="gev-sub">Wiederkehrender Termin</p>`}
+          ${d.serie && html`<p class="gev-sub">${tr('Wiederkehrender Termin')}</p>`}
         </div>
       </div>
       ${kannAntworten && html`<div class="gev-rsvp">
-        <span class="gev-strong">Teilnehmen?</span>
-        <div class="seg" role="group" aria-label="Antwort auf die Einladung">${[['accepted', 'Ja'], ['tentative', 'Vielleicht'], ['declined', 'Nein']].map(([k, l]) => html`<button
+        <span class="gev-strong">${tr('Teilnehmen?')}</span>
+        <div class="seg" role="group" aria-label=${tr('Antwort auf die Einladung')}>${[['accepted', 'Ja'], ['tentative', tr('Vielleicht')], ['declined', tr('Nein')]].map(([k, l]) => html`<button
           type="button" key=${k} class=${'seg-btn rsvp-' + k + (meineAntwort === k ? ' on' : '')} aria-pressed=${meineAntwort === k}
           disabled=${busy} onClick=${() => einladungBeantworten(k)}>${l}</button>`)}</div>
-        ${meineAntwort === 'needsAction' && html`<span class="muted small">Noch nicht beantwortet</span>`}
-        ${d.serie && html`<span class="muted small">Gilt nur für diesen Termin der Serie.</span>`}
+        ${meineAntwort === 'needsAction' && html`<span class="muted small">${tr('Noch nicht beantwortet')}</span>`}
+        ${d.serie && html`<span class="muted small">${tr('Gilt nur für diesen Termin der Serie.')}</span>`}
       </div>`}
 
-      ${meet && html`<${GevRow} icon="video" side=${html`<button type="button" class="icon-btn sm" title="Link kopieren" aria-label="Link kopieren"
-          onClick=${() => copy(meet, 'Link kopiert.')}><${Icon} n="copy" /></button>`}>
-        <a class="gev-link" href=${meet} target="_blank" rel="noopener">Mit ${konferenzName(meet, d.konferenz)} teilnehmen</a>
+      ${meet && html`<${GevRow} icon="video" side=${html`<button type="button" class="icon-btn sm" title=${tr('Link kopieren')} aria-label=${tr('Link kopieren')}
+          onClick=${() => copy(meet, tr('Link kopiert.'))}><${Icon} n="copy" /></button>`}>
+        <a class="gev-link" href=${meet} target="_blank" rel="noopener">${tr('Mit {0} teilnehmen', { 0: konferenzName(meet, d.konferenz) })}</a>
         <div class="gev-sub">${meet.replace(/^https?:\/\//i, '').replace(/\?.*$/, '')}</div>
       <//>`}
       ${telNr && html`<${GevRow} icon="phone">
-        <a class="gev-link" href=${`tel:${telNr}${pin ? `,,${pin.replace(/\D/g, '')}%23` : ''}`}>Per Telefon teilnehmen</a>
+        <a class="gev-link" href=${`tel:${telNr}${pin ? `,,${pin.replace(/\D/g, '')}%23` : ''}`}>${tr('Per Telefon teilnehmen')}</a>
         <div class="gev-sub">${tel.region ? `(${tel.region}) ` : ''}${tel.nummer}${pin ? ` PIN: ${pin.replace(/(\d{3})(?=\d)/g, '$1 ')}#` : ''}</div>
       <//>`}
-      ${webLink(d.telefon_mehr) && html`<${GevRow} icon="link"><a class="gev-link" href=${d.telefon_mehr} target="_blank" rel="noopener">Weitere Telefonnummern</a><//>`}
+      ${webLink(d.telefon_mehr) && html`<${GevRow} icon="link"><a class="gev-link" href=${d.telefon_mehr} target="_blank" rel="noopener">${tr('Weitere Telefonnummern')}</a><//>`}
       ${ort && html`<${GevRow} icon="pin">
         <a class="gev-link plain" href=${webLink(ort) || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(ort)}`} target="_blank" rel="noopener">${ort}</a>
       <//>`}
 
       ${guests.length > 0 && html`<${GevRow} icon="users" side=${fremde.length > 0 && html`
-          <button type="button" class="icon-btn sm" title="Adressen kopieren" aria-label="Adressen kopieren" onClick=${() => copy(fremde.join(', '), 'Adressen kopiert.')}><${Icon} n="copy" /></button>
-          <a class="icon-btn sm" href=${mailHref} title="Mail an alle Gäste" aria-label="Mail an alle Gäste"><${Icon} n="mail" /></a>`}>
-        <div class="gev-strong">${mehrzahl(guests.length, 'Gast', 'Gäste')}</div>
+          <button type="button" class="icon-btn sm" title=${tr('Adressen kopieren')} aria-label=${tr('Adressen kopieren')} onClick=${() => copy(fremde.join(', '), tr('Adressen kopiert.'))}><${Icon} n="copy" /></button>
+          <a class="icon-btn sm" href=${mailHref} title=${tr('Mail an alle Gäste')} aria-label=${tr('Mail an alle Gäste')}><${Icon} n="mail" /></a>`}>
+        <div class="gev-strong">${mehrzahl(guests.length, tr('1 Gast'), tr('{n} Gäste'))}</div>
         ${antworten && html`<div class="gev-sub">${antworten}</div>`}
         <ul class="gev-guests">
           ${guests.map((g) => {
     const p = byMail.get(g.email) || [...linked].map((id) => idx.person.get(id)).find((x) => x && (x.emails || []).includes(g.email));
     const name = p?.name || g.name || g.email;
-    const zusatz = [g.organisator && 'Organisator', g.optional && 'Optional'].filter(Boolean).join(', ');
+    const zusatz = [g.organisator && tr('Organisator'), g.optional && tr('Optional')].filter(Boolean).join(', ');
     return html`<li key=${g.email} title=${g.email}>
       <span class="gev-avatar"><${Avatar} name=${name} />
-        ${g.status === 'accepted' && html`<span class="gev-badge yes" title="Zugesagt"><${Icon} n="check" /></span>`}
-        ${g.status === 'declined' && html`<span class="gev-badge no" title="Abgesagt"><${Icon} n="close" /></span>`}
-        ${g.status === 'tentative' && html`<span class="gev-badge maybe" title="Vielleicht">?</span>`}
+        ${g.status === 'accepted' && html`<span class="gev-badge yes" title=${tr('Zugesagt')}><${Icon} n="check" /></span>`}
+        ${g.status === 'declined' && html`<span class="gev-badge no" title=${tr('Abgesagt')}><${Icon} n="close" /></span>`}
+        ${g.status === 'tentative' && html`<span class="gev-badge maybe" title=${tr('Vielleicht')}>?</span>`}
       </span>
       <div class="gev-guest">
         ${p ? html`<a href=${`#/kontakt/${p.id}`}>${name}</a>` : html`<span>${name}</span>`}
         ${zusatz && html`<div class="gev-sub">${zusatz}</div>`}
       </div>
-      ${!p && !eigene.has(g.email) && html`<button type="button" class="chip-add" onClick=${() => addContact(g.email, g.name)}>+ Kontakt</button>`}
+      ${!p && !eigene.has(g.email) && html`<button type="button" class="chip-add" onClick=${() => addContact(g.email, g.name)}>${tr('+ Kontakt')}</button>`}
     </li>`;
   })}
         </ul>
       <//>`}
 
-      ${full === null ? html`<${GevRow} icon="lines"><span class="gev-sub">Lädt …</span><//>`
+      ${full === null ? html`<${GevRow} icon="lines"><span class="gev-sub">${tr('Lädt …')}</span><//>`
     : desc && html`<${GevRow} icon="lines"><div class="note-body gev-desc" dangerouslySetInnerHTML=${{ __html: desc }} onClick=${(e) => {
       // Links aus der Beschreibung im neuen Fenster, sonst verlässt man das CRM
       const a = e.target.closest('a[href]');
@@ -4575,7 +4600,7 @@ function EventSheet({ event: ev }) {
       <//>`}
       ${(d.erinnerungen || []).length > 0 && html`<${GevRow} icon="bell">${d.erinnerungen.map(vorherText).join(', ')}<//>`}
       <${GevRow} icon="calendar">${cals.join(', ')}<//>
-      ${meeting && html`<${GevRow} icon="mic"><a class="gev-link plain" href=${`#/meeting/${meeting.id}`}>Meeting-Zusammenfassung</a><//>`}
+      ${meeting && html`<${GevRow} icon="mic"><a class="gev-link plain" href=${`#/meeting/${meeting.id}`}>${tr('Meeting-Zusammenfassung')}</a><//>`}
     </div>
   <//>`;
 }
@@ -4592,9 +4617,9 @@ function EventsPanel({ personIds }) {
     <span class="mini-title">${e.title}</span>
     <span class="mini-meta"><span class="dot"></span>${shortDate(e.start_at)} · ${timeRange(e)}</span></a>`;
   return html`<section class="panel">
-    <h3>Termine <span class="count">${list.length}</span></h3>
-    ${next.length > 0 && html`<p class="panel-sub">Nächste</p>${next.map(item)}`}
-    ${last.length > 0 && html`<p class="panel-sub">Letzte</p>${last.map(item)}`}
+    <h3>${tr('Termine')} <span class="count">${list.length}</span></h3>
+    ${next.length > 0 && html`<p class="panel-sub">${tr('Nächste')}</p>${next.map(item)}`}
+    ${last.length > 0 && html`<p class="panel-sub">${tr('Letzte')}</p>${last.map(item)}`}
   </section>`;
 }
 
@@ -4646,17 +4671,17 @@ function MeetingsList({ projectId }) {
   });
 
   return html`<div class="page">
-    <${PageHead} title="Meetings" count=${list.length} />
+    <${PageHead} title=${tr('Meetings')} count=${list.length} />
     <div class="project-tabs filter">
-      <a href="#/meetings" class=${'ptab all' + (!project ? ' on' : '')}>Alle<span class="ptab-n">${meetings.length}</span></a>
+      <a href="#/meetings" class=${'ptab all' + (!project ? ' on' : '')}>${tr('Alle')}<span class="ptab-n">${meetings.length}</span></a>
       ${projects.map((p) => html`<a key=${p.id} href=${`#/meetings/${p.id}`} class=${'ptab' + (project?.id === p.id ? ' on' : '')}
         style=${`--pc:${p.color}`}><span class="dot"></span>${p.name}<span class="ptab-n">${counts.get(p.id) || 0}</span></a>`)}
     </div>
-    <div class="toolbar"><${SearchBox} value=${q} onInput=${setQ} placeholder="Titel, Teilnehmer oder Inhalt" /></div>
+    <div class="toolbar"><${SearchBox} value=${q} onInput=${setQ} placeholder=${tr('Titel, Teilnehmer oder Inhalt')} /></div>
     <div class="list">
       ${rows}
-      ${list.length > limit && html`<button class="btn ghost full" onClick=${() => setLimit(limit + 100)}>Weitere anzeigen</button>`}
-      ${list.length === 0 && html`<p class="muted pad">Keine Meetings gefunden.</p>`}
+      ${list.length > limit && html`<button class="btn ghost full" onClick=${() => setLimit(limit + 100)}>${tr('Weitere anzeigen')}</button>`}
+      ${list.length === 0 && html`<p class="muted pad">${tr('Keine Meetings gefunden.')}</p>`}
     </div>
   </div>`;
 }
@@ -4667,9 +4692,9 @@ function MeetingRow({ meeting: m, showProject }) {
   const pr = idx.project.get(m.project_id);
   const names = meetingNames(m, idx);
   const who = names.slice(0, 4).join(', ') + (names.length > 4 ? ` +${names.length - 4}` : '');
-  const sub = [m.duration_min ? `${m.duration_min} Min.` : '', who].filter(Boolean).join(' · ');
+  const sub = [m.duration_min ? tr('{duration_min} Min.', { duration_min: m.duration_min }) : '', who].filter(Boolean).join(' · ');
   return html`<a class="row meeting-row" href=${`#/meeting/${m.id}`}>
-    <div class="mdate"><b>${d.getDate()}</b><span>${d.toLocaleDateString('de-DE', { month: 'short' }).replace('.', '')}</span></div>
+    <div class="mdate"><b>${d.getDate()}</b><span>${d.toLocaleDateString(locale(), { month: 'short' }).replace('.', '')}</span></div>
     <div class="row-main"><div class="row-title">${m.title}</div>${sub && html`<div class="row-sub">${sub}</div>`}</div>
     ${showProject && pr && html`<span class="pchip" style=${`--pc:${pr.color}`}><span class="dot"></span>${pr.name}</span>`}
   </a>`;
@@ -4719,7 +4744,7 @@ function MeetingSheet({ meeting: m }) {
   }, [m?.id]);
   const close = () => back(m?.project_id ? `#/meetings/${m.project_id}` : '#/meetings');
 
-  if (!m) return html`<${Sheet} title="Meeting" onClose=${close}><p class="muted">Dieses Meeting gibt es nicht mehr.</p><//>`;
+  if (!m) return html`<${Sheet} title=${tr('Meeting')} onClose=${close}><p class="muted">${tr('Dieses Meeting gibt es nicht mehr.')}</p><//>`;
 
   const links = idx.peopleOf.get(m.id) || [];
   const linkedIds = new Set(links.map((l) => l.person_id));
@@ -4749,7 +4774,7 @@ function MeetingSheet({ meeting: m }) {
     } catch { /* fail */ }
   }
   async function del() {
-    if (!confirm('Meeting löschen?')) return;
+    if (!confirm(tr('Meeting löschen?'))) return;
     try { await actions.remove('meetings', m.id); close(); } catch { /* fail */ }
   }
 
@@ -4783,60 +4808,60 @@ function MeetingSheet({ meeting: m }) {
     return html`<div class="action-item" key=${i}>
       <div class="ai-text">${!it.mine && it.owner && html`<span class="ai-owner">${it.owner}: </span>`}${it.text}</div>
       ${card
-    ? html`<a class="btn ghost xs on-board" href=${`#/karte/${card.id}`}><${Icon} n="check" />Auf dem Board</a>`
-    : html`<button type="button" class="btn xs" onClick=${() => toBoard(it)}>+ Board</button>`}
+    ? html`<a class="btn ghost xs on-board" href=${`#/karte/${card.id}`}><${Icon} n="check" />${tr('Auf dem Board')}</a>`
+    : html`<button type="button" class="btn xs" onClick=${() => toBoard(it)}>${tr('+ Board')}</button>`}
     </div>`;
   };
   const openMine = mine.filter((x) => !onBoard.has(norm(x.text))).length;
 
-  return html`<${Sheet} title="Meeting" onClose=${close}>
+  return html`<${Sheet} title=${tr('Meeting')} onClose=${close}>
     <div class="form">
-      <label class="field"><span>Titel</span>
+      <label class="field"><span>${tr('Titel')}</span>
         <input class="title-input" value=${title} onInput=${(e) => setTitle(e.target.value)} onBlur=${saveTitle}
           onKeyDown=${(e) => { if (e.key === 'Enter') e.target.blur(); }} /></label>
-      <p class="meta">${fullDate(m.held_at)} Uhr${m.duration_min ? ` · ${m.duration_min} Minuten` : ''}</p>
-      <label class="field"><span>Pipeline</span>
+      <p class="meta">${fullDate(m.held_at)} ${tr('Uhr')}${m.duration_min ? tr(' · {duration_min} Minuten', { duration_min: m.duration_min }) : ''}</p>
+      <label class="field"><span>${tr('Pipeline')}</span>
         <select value=${m.project_id ?? ''} onChange=${(e) => actions.patch('meetings', m.id, { project_id: e.target.value ? Number(e.target.value) : null })}>
-          <option value="">Keine Pipeline</option>
+          <option value="">${tr('Keine Pipeline')}</option>
           ${[...projects, ...(m.project_id && !projects.some((p) => p.id === m.project_id) && idx.project.get(m.project_id)
     ? [idx.project.get(m.project_id)] : [])]
-            .map((p) => html`<option key=${p.id} value=${p.id}>${p.name}${p.archiviert ? ' (archiviert)' : ''}</option>`)}
+            .map((p) => html`<option key=${p.id} value=${p.id}>${p.name}${p.archiviert ? tr(' (archiviert)') : ''}</option>`)}
         </select></label>
-      <div class="field"><span>Teilnehmer</span>
+      <div class="field"><span>${tr('Teilnehmer')}</span>
         <div class="participants">
           ${linked.map(({ l, p }) => html`<span class="chip person" key=${'l' + l.id}>
             <a href=${`#/kontakt/${p.id}`}>${p.name}</a>
             <button type="button" class="chip-x" aria-label=${p.name + ' entfernen'} onClick=${() => actions.drop('meeting_persons', l.id).catch(() => {})}>×</button>
           </span>`)}
-          ${extra.map((n) => html`<span class="chip dashed" key=${'n' + n} title="Noch kein Kontakt im CRM">${n}
-            <button type="button" class="chip-add" onClick=${() => nameToContact(n)}>+ Kontakt</button>
+          ${extra.map((n) => html`<span class="chip dashed" key=${'n' + n} title=${tr('Noch kein Kontakt im CRM')}>${n}
+            <button type="button" class="chip-add" onClick=${() => nameToContact(n)}>${tr('+ Kontakt')}</button>
             <button type="button" class="chip-x" aria-label=${n + ' entfernen'} onClick=${() => removeName(n)}>×</button>
           </span>`)}
-          ${linked.length === 0 && extra.length === 0 && html`<span class="muted small">Noch keine Teilnehmer zugeordnet.</span>`}
+          ${linked.length === 0 && extra.length === 0 && html`<span class="muted small">${tr('Noch keine Teilnehmer zugeordnet.')}</span>`}
         </div>
         <${Combobox} items=${persons.filter((p) => !linkedIds.has(p.id))} value=${null} onChange=${addPerson}
-          label=${(p) => p.name} sub=${(p) => idx.org.get(p.org_id)?.name} placeholder="Kontakt hinzufügen"
+          label=${(p) => p.name} sub=${(p) => idx.org.get(p.org_id)?.name} placeholder=${tr('Kontakt hinzufügen')}
           onCreate=${async (name) => (await actions.save('persons', { name })).id} />
       </div>
     </div>
     ${items.length > 0 && html`<section class="notes action-items">
-      <h3>To-dos aus dem Meeting
-        ${openMine > 1 && html`<button type="button" class="btn sm ai-all" onClick=${allToBoard}>Alle ${openMine} aufs Board</button>`}</h3>
+      <h3>${tr('To-dos aus dem Meeting')}
+        ${openMine > 1 && html`<button type="button" class="btn sm ai-all" onClick=${allToBoard}>${tr('Alle {n} aufs Board', { n: openMine })}</button>`}</h3>
       ${mine.map(itemRow)}
-      ${mine.length === 0 && html`<p class="muted small">Für dich wurden keine To-dos erkannt.</p>`}
-      ${others.length > 0 && html`<details class="ai-others"><summary>To-dos der anderen (${others.length})</summary>
-        <p class="muted small">Landen auf dem Board unter „Feedback von Anderen“.</p>
+      ${mine.length === 0 && html`<p class="muted small">${tr('Für dich wurden keine To-dos erkannt.')}</p>`}
+      ${others.length > 0 && html`<details class="ai-others"><summary>${tr('To-dos der anderen (')}${others.length})</summary>
+        <p class="muted small">${tr('Landen auf dem Board unter „Feedback von Anderen“.')}</p>
         ${others.map(itemRow)}</details>`}
     </section>`}
     <section class="notes">
-      <h3>Zusammenfassung</h3>
-      ${summary === null ? html`<p class="muted small">Lädt …</p>` : html`
+      <h3>${tr('Zusammenfassung')}</h3>
+      ${summary === null ? html`<p class="muted small">${tr('Lädt …')}</p>` : html`
         <div class=${'note-body' + (long && !open ? ' clamped tall' : '')} dangerouslySetInnerHTML=${{ __html: summary }}></div>
-        ${long && html`<button class="btn link sm" onClick=${() => setOpen(!open)}>${open ? 'Weniger anzeigen' : 'Ganze Zusammenfassung anzeigen'}</button>`}`}
-      ${firefliesUrl && html`<p class="meta fireflies-link"><a href=${firefliesUrl} target="_blank" rel="noopener">Aufnahme in Fireflies öffnen</a> (ältere Aufnahmen hat Fireflies teils schon gelöscht)</p>`}
+        ${long && html`<button class="btn link sm" onClick=${() => setOpen(!open)}>${open ? tr('Weniger anzeigen') : tr('Ganze Zusammenfassung anzeigen')}</button>`}`}
+      ${firefliesUrl && html`<p class="meta fireflies-link"><a href=${firefliesUrl} target="_blank" rel="noopener">${tr('Aufnahme in Fireflies öffnen')}</a> ${tr('(ältere Aufnahmen hat Fireflies teils schon gelöscht)')}</p>`}
     </section>
     <div class="form-actions"><span class="spacer"></span>
-      <button type="button" class="btn ghost danger" onClick=${del}>Meeting löschen</button></div>
+      <button type="button" class="btn ghost danger" onClick=${del}>${tr('Meeting löschen')}</button></div>
   <//>`;
 }
 
@@ -4846,7 +4871,7 @@ function MeetingsPanel({ ids }) {
   const list = [...new Set(ids)].map((id) => idx.meeting.get(id)).filter(Boolean).sort(byHeldDesc);
   if (list.length === 0) return null;
   return html`<section class="panel">
-    <h3>Meetings <span class="count">${list.length}</span></h3>
+    <h3>${tr('Meetings')} <span class="count">${list.length}</span></h3>
     ${(all ? list : list.slice(0, 5)).map((m) => {
     const pr = idx.project.get(m.project_id);
     return html`<a key=${m.id} class="mini-card" href=${`#/meeting/${m.id}`} style=${`--pc:${pr?.color || '#888'}`}>
@@ -4854,7 +4879,7 @@ function MeetingsPanel({ ids }) {
         <span class="mini-meta"><span class="dot"></span>${shortDate(m.held_at)}${pr ? ` · ${pr.name}` : ''}</span>
       </a>`;
   })}
-    ${list.length > 5 && html`<button class="btn link sm" onClick=${() => setAll(!all)}>${all ? 'Weniger anzeigen' : `Alle ${list.length} anzeigen`}</button>`}
+    ${list.length > 5 && html`<button class="btn link sm" onClick=${() => setAll(!all)}>${all ? tr('Weniger anzeigen') : tr('Alle {n} anzeigen', { n: list.length })}</button>`}
   </section>`;
 }
 
@@ -4867,9 +4892,9 @@ const EMAIL_COLUMNS = 'id,thread_id,mailbox,gmail_id,direction,from_email,from_n
 function mailDate(iso) {
   const d = new Date(iso);
   const now = new Date();
-  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
-  if (d.getFullYear() === now.getFullYear()) return d.toLocaleDateString('de-DE', { day: 'numeric', month: 'short' });
-  return d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit' });
+  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+  if (d.getFullYear() === now.getFullYear()) return d.toLocaleDateString(locale(), { day: 'numeric', month: 'short' });
+  return d.toLocaleDateString(locale(), { day: '2-digit', month: '2-digit', year: '2-digit' });
 }
 // Ab hier beginnt meist der zitierte Verlauf einer Antwort
 const QUOTE_START = /^(Am .{4,160}schrieb.{0,120}:|On .{4,160}wrote:|-{2,}\s*(Original Message|Ursprüngliche Nachricht)|Von: .+|From: .+|>.*)\s*$/m;
@@ -4902,7 +4927,7 @@ function useMailSpur(m) {
   }, [out]);
   return out && m.gmail_id ? map?.get(`${m.mailbox}|${m.gmail_id}`) || null : null;
 }
-const spurKurz = (s) => (s.klicks ? `${s.klicks} ${s.klicks === 1 ? 'Klick' : 'Klicks'}` : s.geoeffnet ? 'geöffnet' : 'noch nicht geöffnet');
+const spurKurz = (s) => (s.klicks ? `${s.klicks === 1 ? tr('1 Klick') : tr('{klicks} Klicks', { klicks: s.klicks })}` : s.geoeffnet ? tr('geöffnet') : tr('noch nicht geöffnet'));
 
 function EmailsPanel({ personIds }) {
   const { actions, idx } = useApp();
@@ -4930,9 +4955,9 @@ function EmailsPanel({ personIds }) {
 
   if (mails && mails.length === 0) return null;
   return html`<section class="notes mails">
-    <h3>E-Mails ${mails && html`<span class="count">${mails.length}</span>`}</h3>
-    ${mails === null ? html`<p class="muted small">Lädt …</p>` : mails.slice(0, limit).map((m) => html`<${EmailItem} key=${m.id} mail=${m} people=${people.get(m.id)} />`)}
-    ${mails && mails.length > limit && html`<button class="btn link sm" onClick=${() => setLimit(limit + 20)}>Ältere anzeigen</button>`}
+    <h3>${tr('E-Mails')} ${mails && html`<span class="count">${mails.length}</span>`}</h3>
+    ${mails === null ? html`<p class="muted small">${tr('Lädt …')}</p>` : mails.slice(0, limit).map((m) => html`<${EmailItem} key=${m.id} mail=${m} people=${people.get(m.id)} />`)}
+    ${mails && mails.length > limit && html`<button class="btn link sm" onClick=${() => setLimit(limit + 20)}>${tr('Ältere anzeigen')}</button>`}
   </section>`;
 }
 
@@ -4944,7 +4969,7 @@ const MAIL_PAGE = 50;
 // „Ohne Antwort“ (27_nachfass.sql): meine Mail ist die letzte im Verlauf, älter als 3 Tage, keiner der Empfänger
 // hat seitdem geschrieben, in keinem Postfach. Wie der Follow-up-Status im Posteingang von Pipedrive.
 const NACHFASS_TAGE = 3;
-const MAIL_VIEWS = [['inbox', 'Posteingang'], ['out', 'Gesendet'], ['offen', 'Ohne Antwort'], ['', 'Alle']];
+const MAIL_VIEWS = [['inbox', tr('Posteingang')], ['out', tr('Gesendet')], ['offen', tr('Ohne Antwort')], ['', tr('Alle')]];
 const mailMatches = (m, t) => !t || ['subject', 'from_name', 'from_email', 'snippet'].some((f) => String(m[f] || '').toLowerCase().includes(t))
   || (m.to_emails || []).some((a) => a.toLowerCase().includes(t));
 
@@ -5049,7 +5074,7 @@ function MailboxPage() {
     try {
       const row = await db.upsert('nachfass_aus', { owner: me, mailbox: m.mailbox, thread_key: m.thread_key, at: new Date().toISOString() },
         'owner,mailbox,thread_key');
-      actions.notify(`„${m.subject || 'ohne Betreff'}“ ausgeblendet.`, async () => {
+      actions.notify(tr('„{0}“ ausgeblendet.', { 0: m.subject || tr('ohne Betreff') }), async () => {
         setAus((s) => new Set([...s].filter((x) => x !== m.id)));
         try { await db.remove('nachfass_aus', row.id); } catch (e) { actions.fail(e); }
       });
@@ -5062,30 +5087,29 @@ function MailboxPage() {
   const t = text.toLowerCase();
   const list = view === 'offen' ? (offen === null ? null : offenSichtbar.filter((m) => (!box || m.mailbox === box) && mailMatches(m, t))) : mails;
   const total = boxes.reduce((s, [, n]) => s + n, 0);
-  const empty = text || box ? 'Keine passenden Mails.'
-    : view === 'offen' ? `Keine offenen Mails. Alles, was du vor mehr als ${NACHFASS_TAGE} Tagen geschrieben hast, hat eine Antwort bekommen oder ist ausgeblendet.`
-      : view === 'inbox' ? 'Der Posteingang ist leer.' : 'Noch keine Mails. Sie kommen über den Abgleich aus den angebundenen Postfächern.';
+  const empty = text || box ? tr('Keine passenden Mails.')
+    : view === 'offen' ? tr('Keine offenen Mails. Alles, was du vor mehr als {NACHFASS_TAGE} Tagen geschrieben hast, hat eine Antwort bekommen oder ist ausgeblendet.', { NACHFASS_TAGE })
+      : view === 'inbox' ? tr('Der Posteingang ist leer.') : tr('Noch keine Mails. Sie kommen über den Abgleich aus den angebundenen Postfächern.');
   return html`<div class="page">
-    <${PageHead} title="Postfach" count=${!text ? (box ? boxes.find(([b]) => b === box)?.[1] ?? 0 : total) : null}
-      action=${html`<a class="btn primary" href="#/mail/neu"><${Icon} n="mail" />Neue Mail</a>`} />
+    <${PageHead} title=${tr('Postfach')} count=${!text ? (box ? boxes.find(([b]) => b === box)?.[1] ?? 0 : total) : null}
+      action=${html`<a class="btn primary" href="#/mail/neu"><${Icon} n="mail" />${tr('Neue Mail')}</a>`} />
     <div class="toolbar wrap">
-      <${SearchBox} value=${q} onInput=${setQ} placeholder="Betreff, Absender, Text" />
-      <div class="seg small" role="group" aria-label="Ansicht">
+      <${SearchBox} value=${q} onInput=${setQ} placeholder=${tr('Betreff, Absender, Text')} />
+      <div class="seg small" role="group" aria-label=${tr('Ansicht')}>
         ${MAIL_VIEWS.map(([k, l]) => html`<button key=${k}
           class=${'seg-btn' + (view === k ? ' on' : '')} onClick=${() => setView(k)}>${l}</button>`)}
       </div>
     </div>
     ${boxes.length > 1 && html`<${LabelFilter} labels=${boxes} value=${box} onChange=${setBox} />`}
-    ${view === 'inbox' && html`<p class="muted small">Was in Gmail noch im Posteingang liegt. Archivierte und in Ordner verschobene Mails stehen unter „Alle“.</p>`}
-    ${view === 'offen' && html`<p class="muted small">Deine Mails der letzten 60 Tage, die älter als ${NACHFASS_TAGE} Tage sind und auf die keiner der Empfänger
-      geantwortet hat, egal in welches Postfach. „Braucht keine Antwort“ blendet eine Mail aus, bis du im selben Verlauf wieder schreibst.</p>`}
-    ${list === null ? html`<p class="muted pad">Lädt …</p>`
+    ${view === 'inbox' && html`<p class="muted small">${tr('Was in Gmail noch im Posteingang liegt. Archivierte und in Ordner verschobene Mails stehen unter „Alle“.')}</p>`}
+    ${view === 'offen' && html`<p class="muted small">${tr('Deine Mails der letzten 60 Tage, die älter als')} ${NACHFASS_TAGE} ${tr('Tage sind und auf die keiner der Empfänger geantwortet hat, egal in welches Postfach. „Braucht keine Antwort“ blendet eine Mail aus, bis du im selben Verlauf wieder schreibst.')}</p>`}
+    ${list === null ? html`<p class="muted pad">${tr('Lädt …')}</p>`
     : list.length === 0 ? html`<p class="muted pad">${empty}</p>`
     : html`<section class="notes mails postfach">
         ${list.map((m) => html`<${EmailItem} key=${m.id} mail=${m} people=${people.get(m.id)} showBox=${!box && boxes.length > 1}
           isNew=${isNew(m)} offen=${view === 'offen' ? { onAus: () => keineAntwort(m) } : null} />`)}
       </section>`}
-    ${view !== 'offen' && more && mails?.length > 0 && html`<button class="btn ghost full" disabled=${busy} onClick=${older}>${busy ? 'Lädt …' : 'Ältere laden'}</button>`}
+    ${view !== 'offen' && more && mails?.length > 0 && html`<button class="btn ghost full" disabled=${busy} onClick=${older}>${busy ? tr('Lädt …') : tr('Ältere laden')}</button>`}
   </div>`;
 }
 
@@ -5169,58 +5193,58 @@ function EmailItem({ mail: m, people = [], showBox = false, isNew = false, offen
       }
     } catch (e) { if (w) w.close(); actions.fail(e); } finally { setFileBusy(null); }
   }
-  return html`<article class=${'mail' + (open ? ' open' : '') + (isNew ? ' neu' : '')}>
+  return html`<article class=${'mail' + (open ? ' open' : '') + (isNew ? tr(' neu') : '')}>
     <div class="mail-row" role="button" tabindex="0" aria-expanded=${open} onClick=${toggle}
       onKeyDown=${(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggle(); } }}>
-      <span class=${'mail-dir ' + (out ? 'out' : 'in')} title=${out ? 'Gesendet' : isNew ? 'Neu seit deinem letzten Blick' : 'Empfangen'}>${out ? '↗' : '↘'}</span>
+      <span class=${'mail-dir ' + (out ? 'out' : 'in')} title=${out ? tr('Gesendet') : isNew ? tr('Neu seit deinem letzten Blick') : tr('Empfangen')}>${out ? '↗' : '↘'}</span>
       <span class="mail-from">${who}</span>
       <span class="mail-line">
-        ${offen && html`<span class="mail-wait" title="So lange wartest du schon auf eine Antwort">seit ${wartet} ${wartet === 1 ? 'Tag' : 'Tagen'}</span>`}
+        ${offen && html`<span class="mail-wait" title=${tr('So lange wartest du schon auf eine Antwort')}>${tr('seit')} ${wartet === 1 ? tr('1 Tag') : tr('{wartet} Tagen', { wartet })}</span>`}
         ${showBox && html`<span class="mail-box">${m.mailbox.split('@')[1] || m.mailbox}</span>`}
         ${spur && html`<span class=${'mail-spur' + (spur.klicks ? ' klick' : spur.geoeffnet ? ' offen' : '')}
-          title="Verfolgt: Öffnen und Klicks">${spurKurz(spur)}</span>`}
-        <span class="mail-subject">${m.subject || '(ohne Betreff)'}</span>
+          title=${tr('Verfolgt: Öffnen und Klicks')}>${spurKurz(spur)}</span>`}
+        <span class="mail-subject">${m.subject || tr('(ohne Betreff)')}</span>
         ${snippet && html`<span class="mail-snippet"> – ${snippet}</span>`}
       </span>
       <span class="mail-clip">${files.length > 0 && html`<span title=${files.join(', ')}><${Icon} n="clip" /></span>`}</span>
       <span class="mail-end">
         <span class="mail-date" title=${fullDate(m.sent_at)}>${mailDate(m.sent_at)}</span>
         <span class="mail-actions" onClick=${(e) => e.stopPropagation()}>
-          ${kannSenden ? html`<a class="icon-btn sm" href=${replyHref} title="Antworten" aria-label="Antworten"><${Icon} n="reply" /></a>`
-    : gmailUrl && html`<a class="icon-btn sm" href=${gmailUrl} target="_blank" rel="noopener" title="In Gmail öffnen und antworten" aria-label="In Gmail antworten"><${Icon} n="reply" /></a>`}
-          ${taskHref && html`<a class="icon-btn sm" href=${taskHref} title=${`Deal mit ${person.name} anlegen`} aria-label="Deal anlegen"><${Icon} n="board" /></a>`}
-          ${person && html`<a class="icon-btn sm" href=${`#/termin/neu?gast=${person.id}`} title=${`Termin mit ${person.name}`} aria-label="Termin einladen"><${Icon} n="calendar" /></a>`}
-          ${person && html`<a class="icon-btn sm" href=${`#/kontakt/${person.id}`} title=${`Kontakt ${person.name} öffnen`} aria-label="Kontakt öffnen"><${Icon} n="person" /></a>`}
-          ${offen && html`<button type="button" class="icon-btn sm" onClick=${ausBtn} title="Braucht keine Antwort, ausblenden" aria-label="Braucht keine Antwort"><${Icon} n="check" /></button>`}
+          ${kannSenden ? html`<a class="icon-btn sm" href=${replyHref} title=${tr('Antworten')} aria-label=${tr('Antworten')}><${Icon} n="reply" /></a>`
+    : gmailUrl && html`<a class="icon-btn sm" href=${gmailUrl} target="_blank" rel="noopener" title=${tr('In Gmail öffnen und antworten')} aria-label=${tr('In Gmail antworten')}><${Icon} n="reply" /></a>`}
+          ${taskHref && html`<a class="icon-btn sm" href=${taskHref} title=${tr('Deal mit {name} anlegen', { name: person.name })} aria-label=${tr('Deal anlegen')}><${Icon} n="board" /></a>`}
+          ${person && html`<a class="icon-btn sm" href=${`#/termin/neu?gast=${person.id}`} title=${tr('Termin mit {name}', { name: person.name })} aria-label=${tr('Termin einladen')}><${Icon} n="calendar" /></a>`}
+          ${person && html`<a class="icon-btn sm" href=${`#/kontakt/${person.id}`} title=${tr('Kontakt {name} öffnen', { name: person.name })} aria-label=${tr('Kontakt öffnen')}><${Icon} n="person" /></a>`}
+          ${offen && html`<button type="button" class="icon-btn sm" onClick=${ausBtn} title=${tr('Braucht keine Antwort, ausblenden')} aria-label=${tr('Braucht keine Antwort')}><${Icon} n="check" /></button>`}
           <${ClaudeButton} prompt=${claudeAsk.mail(m)} cls="icon-btn sm" label="" />
         </span>
       </span>
     </div>
     ${open && html`<div class="mail-body">
-      <p class="meta">${out ? `An ${to.join(', ')}` : `Von ${m.from_name ? `${m.from_name} <${m.from_email}>` : m.from_email}`} · ${fullDate(m.sent_at)} · Postfach ${m.mailbox}</p>
-      ${body === null ? html`<p class="muted small">Lädt …</p>` : html`
-        <div class="mail-text">${main ? html`<${LinkText} text=${main} />` : '(kein Text)'}</div>
-        ${quote && html`<button class="btn link sm" onClick=${() => setShowQuote(!showQuote)}>${showQuote ? 'Verlauf ausblenden' : 'Zitierten Verlauf anzeigen'}</button>`}
+      <p class="meta">${out ? `An ${to.join(', ')}` : tr('Von {0}', { 0: m.from_name ? `${m.from_name} <${m.from_email}>` : m.from_email })} · ${fullDate(m.sent_at)} ${tr('· Postfach')} ${m.mailbox}</p>
+      ${body === null ? html`<p class="muted small">${tr('Lädt …')}</p>` : html`
+        <div class="mail-text">${main ? html`<${LinkText} text=${main} />` : tr('(kein Text)')}</div>
+        ${quote && html`<button class="btn link sm" onClick=${() => setShowQuote(!showQuote)}>${showQuote ? tr('Verlauf ausblenden') : tr('Zitierten Verlauf anzeigen')}</button>`}
         ${quote && showQuote && html`<div class="mail-text quote"><${LinkText} text=${quote} /></div>`}`}
       ${spur && html`<div class="spur-info">
-        <strong>Verfolgung</strong>
-        <span>${spur.geoeffnet ? `Geöffnet ${spur.geoeffnet === 1 ? 'einmal' : `${spur.geoeffnet}-mal`}, zuerst ${fullDate(spur.zuerst_geoeffnet)}${spur.geoeffnet > 1 ? `, zuletzt ${fullDate(spur.zuletzt_geoeffnet)}` : ''}` : 'Noch nicht geöffnet'}</span>
+        <strong>${tr('Verfolgung')}</strong>
+        <span>${spur.geoeffnet ? tr('Geöffnet {0}, zuerst {1}{2}', { 0: spur.geoeffnet === 1 ? tr('einmal') : tr('{0}-mal', { 0: spur.geoeffnet }), 1: fullDate(spur.zuerst_geoeffnet), 2: spur.geoeffnet > 1 ? tr(', zuletzt {0}', { 0: fullDate(spur.zuletzt_geoeffnet) }) : '' }) : tr('Noch nicht geöffnet')}</span>
         ${(spur.klick_liste || []).length > 0 ? html`<ul class="spur-klicks">${spur.klick_liste.slice(0, 10).map((k, i) => html`<li key=${i}>
           <span class="muted">${fullDate(k.at)}</span> <span class="ell">${String(k.link || '').replace(/^https?:\/\//, '')}</span></li>`)}</ul>`
-    : html`<span>Noch kein Klick auf einen Link</span>`}
-        <span class="muted small">„Geöffnet“ ist ungenau, weil manche Mailprogramme Bilder vorab laden und andere gar nicht. Klicks sind verlässlicher.</span>
+    : html`<span>${tr('Noch kein Klick auf einen Link')}</span>`}
+        <span class="muted small">${tr('„Geöffnet“ ist ungenau, weil manche Mailprogramme Bilder vorab laden und andere gar nicht. Klicks sind verlässlicher.')}</span>
       </div>`}
       ${files.length > 0 && html`<div class="mail-attach">
-        ${files.map((f, i) => html`<button type="button" key=${f + i} class="mail-file" disabled=${fileBusy === i} title=${`${f} öffnen`} onClick=${() => openFile(f, i)}>
-          <${Icon} n="file" /><span>${fileBusy === i ? 'Öffnet …' : f}</span></button>`)}
+        ${files.map((f, i) => html`<button type="button" key=${f + i} class="mail-file" disabled=${fileBusy === i} title=${tr('{f} öffnen', { f })} onClick=${() => openFile(f, i)}>
+          <${Icon} n="file" /><span>${fileBusy === i ? tr('Öffnet …') : f}</span></button>`)}
       </div>`}
       <div class="mail-buttons">
-        ${kannSenden && html`<a class="btn sm" href=${replyHref}><${Icon} n="reply" />${offen ? 'Nachhaken' : 'Antworten'}</a>`}
-        ${offen && html`<button type="button" class="btn sm" onClick=${ausBtn}><${Icon} n="check" />Braucht keine Antwort</button>`}
-        ${kannSenden && weitere > (out ? 1 : 0) && html`<a class="btn sm" href=${replyHref + '&alle=1'}><${Icon} n="reply" />Allen antworten</a>`}
-        ${gmailUrl && html`<a class="btn sm" href=${gmailUrl} target="_blank" rel="noopener"><${Icon} n=${kannSenden ? 'link' : 'reply'} />${kannSenden ? 'In Gmail öffnen' : 'In Gmail antworten'}</a>`}
-        ${taskHref && html`<a class="btn sm" href=${taskHref}><${Icon} n="board" />Deal anlegen</a>`}
-        ${person && html`<a class="btn sm" href=${`#/termin/neu?gast=${person.id}`}><${Icon} n="calendar" />Termin einladen</a>`}
+        ${kannSenden && html`<a class="btn sm" href=${replyHref}><${Icon} n="reply" />${offen ? tr('Nachhaken') : tr('Antworten')}</a>`}
+        ${offen && html`<button type="button" class="btn sm" onClick=${ausBtn}><${Icon} n="check" />${tr('Braucht keine Antwort')}</button>`}
+        ${kannSenden && weitere > (out ? 1 : 0) && html`<a class="btn sm" href=${replyHref + '&alle=1'}><${Icon} n="reply" />${tr('Allen antworten')}</a>`}
+        ${gmailUrl && html`<a class="btn sm" href=${gmailUrl} target="_blank" rel="noopener"><${Icon} n=${kannSenden ? 'link' : 'reply'} />${kannSenden ? tr('In Gmail öffnen') : tr('In Gmail antworten')}</a>`}
+        ${taskHref && html`<a class="btn sm" href=${taskHref}><${Icon} n="board" />${tr('Deal anlegen')}</a>`}
+        ${person && html`<a class="btn sm" href=${`#/termin/neu?gast=${person.id}`}><${Icon} n="calendar" />${tr('Termin einladen')}</a>`}
         <${ClaudeButton} prompt=${claudeAsk.mail(m)} />
         ${people.map((p) => html`<a key=${p.id} class="btn sm ghost" href=${`#/kontakt/${p.id}`}><${Icon} n="person" />${p.name}</a>`)}
       </div>
@@ -5238,7 +5262,7 @@ const falscheAdresse = (s) => adressTeile(s).find((t) => !/^[^\s@<>,;]+@[^\s@<>,
 const alsBase64 = (file) => new Promise((ok, no) => {
   const r = new FileReader();
   r.onload = () => ok(String(r.result).split(',')[1] || '');
-  r.onerror = () => no(new Error(`${file.name} ließ sich nicht lesen.`));
+  r.onerror = () => no(new Error(tr('{name} ließ sich nicht lesen.', { name: file.name })));
   r.readAsDataURL(file);
 });
 
@@ -5272,7 +5296,7 @@ function RecipientInput({ label, value, onChange, autoFocus }) {
     else if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); }
   }
   return html`<div class="field"><span>${label}</span><div class="combo">
-    <input ref=${inputRef} type="text" value=${value} autocomplete="off" aria-label=${label} placeholder="Name oder Mailadresse, mehrere mit Komma"
+    <input ref=${inputRef} type="text" value=${value} autocomplete="off" aria-label=${label} placeholder=${tr('Name oder Mailadresse, mehrere mit Komma')}
       onInput=${(e) => { onChange(e.target.value); setOpen(true); setActive(0); }}
       onBlur=${() => setTimeout(() => setOpen(false), 150)} onKeyDown=${onKey} />
     ${open && hits.length > 0 && html`<ul class="combo-list" role="listbox">
@@ -5320,7 +5344,7 @@ function MailSheet({ query }) {
   useEffect(() => { if (boxes?.length && (replyId || an)) textRef.current?.focus(); }, [boxes === null]);
   const close = () => back('#/postfach');
   const dirty = !!text.trim() || files.length > 0 || (!replyId && (an.trim() !== (query.get('an') || '') || !!betreff.trim()));
-  const tryClose = () => { if (!busy && (!dirty || confirm('Mail verwerfen?'))) close(); };
+  const tryClose = () => { if (!busy && (!dirty || confirm(tr('Mail verwerfen?')))) close(); };
 
   useEffect(() => {
     let alive = true;
@@ -5344,14 +5368,14 @@ function MailSheet({ query }) {
       setShowCc(kopie.length > 0);
       const s = mail.subject || '';
       setBetreff(/^\s*(re|aw|antw):/i.test(s) ? s : `Re: ${s}`);
-    })().catch((e) => { if (alive) setLadefehler(e.message || 'Das Fenster ließ sich nicht laden.'); });
+    })().catch((e) => { if (alive) setLadefehler(e.message || tr('Das Fenster ließ sich nicht laden.')); });
     return () => { alive = false; };
   }, []);
 
   function addFiles(list) {
     const neu = [...list];
     if ([...files, ...neu].reduce((s, f) => s + f.size, 0) > MAX_ANHANG) {
-      actions.fail(new Error('Anhänge zusammen höchstens 20 MB.'));
+      actions.fail(new Error(tr('Anhänge zusammen höchstens 20 MB.')));
       return;
     }
     setFiles([...files, ...neu]);
@@ -5377,7 +5401,7 @@ function MailSheet({ query }) {
   // Noch kein Link hinterlegt: einmal hier eintragen, gespeichert wird er für alle Geräte
   async function terminLinkSpeichern() {
     const link = alsLink(neuerLink);
-    if (!istLink(link)) { actions.fail(new Error('Das sieht nicht wie ein Link aus, etwa https://calendly.com/dein-name/30min')); return; }
+    if (!istLink(link)) { actions.fail(new Error(tr('Das sieht nicht wie ein Link aus, etwa https://calendly.com/dein-name/30min'))); return; }
     try {
       await actions.saveEinstellungen({ terminlink: link });
       setLinkFrage(false);
@@ -5385,7 +5409,7 @@ function MailSheet({ query }) {
     } catch { /* Meldung kommt über fail */ }
   }
 
-  const zitatKopf = orig ? `Am ${fullDate(orig.sent_at)} schrieb ${orig.from_name ? `${orig.from_name} <${orig.from_email}>` : orig.from_email}:` : '';
+  const zitatKopf = orig ? tr('Am {0} schrieb {1}:', { 0: fullDate(orig.sent_at), 1: orig.from_name ? `${orig.from_name} <${orig.from_email}>` : orig.from_email }) : '';
   const aktiv = boxes?.find((b) => b.address === von);
   const leer = !adressTeile(an).length && !adressTeile(cc).length && !adressTeile(bcc).length;
   const kannLos = !busy && von && !leer && (text.trim() || files.length > 0);
@@ -5393,8 +5417,8 @@ function MailSheet({ query }) {
   async function send() {
     if (!kannLos) return;
     const falsch = falscheAdresse(an) || falscheAdresse(cc) || falscheAdresse(bcc);
-    if (falsch) { actions.fail(new Error(`Diese Adresse stimmt nicht: ${falsch}`)); return; }
-    if (!betreff.trim() && !confirm('Ohne Betreff senden?')) return;
+    if (falsch) { actions.fail(new Error(tr('Diese Adresse stimmt nicht: {falsch}', { falsch }))); return; }
+    if (!betreff.trim() && !confirm(tr('Ohne Betreff senden?'))) return;
     setBusy(true);
     try {
       const selbesPostfach = orig && orig.mailbox === von;
@@ -5407,56 +5431,55 @@ function MailSheet({ query }) {
       });
       ls.set('crm-mail-von', von);
       if (verfolgen) ladeSpuren(true);
-      actions.notify(verfolgen ? 'Mail gesendet, Öffnen und Klicks werden verfolgt. Sie steht gleich im Postfach.' : 'Mail gesendet. Sie steht gleich im Postfach.');
+      actions.notify(verfolgen ? tr('Mail gesendet, Öffnen und Klicks werden verfolgt. Sie steht gleich im Postfach.') : tr('Mail gesendet. Sie steht gleich im Postfach.'));
       close();
     } catch (e) { actions.fail(e); setBusy(false); }
   }
 
-  return html`<${Sheet} title=${replyId ? (replyAll ? 'Allen antworten' : 'Antworten') : 'Neue Mail'} onClose=${tryClose}
-      action=${boxes?.length > 0 && html`<button type="button" class="btn primary sm" disabled=${!kannLos} onClick=${send}><${Icon} n="mail" />${busy ? 'Sendet …' : 'Senden'}</button>`}>
+  return html`<${Sheet} title=${replyId ? (replyAll ? tr('Allen antworten') : tr('Antworten')) : tr('Neue Mail')} onClose=${tryClose}
+      action=${boxes?.length > 0 && html`<button type="button" class="btn primary sm" disabled=${!kannLos} onClick=${send}><${Icon} n="mail" />${busy ? tr('Sendet …') : tr('Senden')}</button>`}>
     ${ladefehler ? html`<p>${ladefehler}</p>`
-    : boxes === null ? html`<p class="muted">Lädt …</p>`
-    : boxes.length === 0 ? html`<p>Noch darf kein Postfach senden. Schalte es in den Einstellungen bei einem Postfach mit „Senden und Termine freischalten“ frei.</p>
-      <a class="btn" href="#/einstellungen"><${Icon} n="settings" />Zu den Einstellungen</a>`
+    : boxes === null ? html`<p class="muted">${tr('Lädt …')}</p>`
+    : boxes.length === 0 ? html`<p>${tr('Noch darf kein Postfach senden. Schalte es in den Einstellungen bei einem Postfach mit „Senden und Termine freischalten“ frei.')}</p>
+      <a class="btn" href="#/einstellungen"><${Icon} n="settings" />${tr('Zu den Einstellungen')}</a>`
     : html`<form class="form" onSubmit=${(e) => e.preventDefault()}>
-      <label class="field"><span>Von</span>
+      <label class="field"><span>${tr('Von')}</span>
         <select value=${von} onChange=${(e) => setVon(e.target.value)}>
           ${boxes.map((b) => html`<option key=${b.address} value=${b.address}>${b.name ? `${b.name} <${b.address}>` : b.address}</option>`)}
         </select></label>
-      ${orig && orig.mailbox !== von && html`<p class="muted small">Die Mail liegt in ${orig.mailbox}. Aus ${von} antwortest du außerhalb des dortigen Verlaufs.</p>`}
+      ${orig && orig.mailbox !== von && html`<p class="muted small">${tr('Die Mail liegt in')} ${orig.mailbox}${tr('. Aus')} ${von} ${tr('antwortest du außerhalb des dortigen Verlaufs.')}</p>`}
       <${RecipientInput} label="An" value=${an} onChange=${setAn} autoFocus=${!replyId && !an} />
-      ${showCc ? html`<${RecipientInput} label="Cc" value=${cc} onChange=${setCc} /><${RecipientInput} label="Bcc" value=${bcc} onChange=${setBcc} />`
-    : html`<button type="button" class="btn link sm mail-write" onClick=${() => setShowCc(true)}>Cc und Bcc hinzufügen</button>`}
-      <label class="field"><span>Betreff</span><input value=${betreff} onInput=${(e) => setBetreff(e.target.value)} maxlength="500" /></label>
-      <label class="field"><span>Text</span><textarea ref=${textRef} rows="10" value=${text} onInput=${(e) => setText(e.target.value)}></textarea></label>
+      ${showCc ? html`<${RecipientInput} label="Cc" value=${cc} onChange=${setCc} /><${RecipientInput} label=${tr('Bcc')} value=${bcc} onChange=${setBcc} />`
+    : html`<button type="button" class="btn link sm mail-write" onClick=${() => setShowCc(true)}>${tr('Cc und Bcc hinzufügen')}</button>`}
+      <label class="field"><span>${tr('Betreff')}</span><input value=${betreff} onInput=${(e) => setBetreff(e.target.value)} maxlength="500" /></label>
+      <label class="field"><span>${tr('Text')}</span><textarea ref=${textRef} rows="10" value=${text} onInput=${(e) => setText(e.target.value)}></textarea></label>
       <div class="mail-files">
         ${files.map((f, i) => html`<span class="chip person" key=${f.name + i}><${Icon} n="clip" />${f.name} · ${fileSize(f.size)}
           <button type="button" class="chip-x" aria-label=${`${f.name} entfernen`} onClick=${() => setFiles(files.filter((_, j) => j !== i))}>×</button></span>`)}
-        <label class="btn sm"><${Icon} n="clip" />Datei anhängen
+        <label class="btn sm"><${Icon} n="clip" />${tr('Datei anhängen')}
           <input type="file" multiple hidden onChange=${(e) => { addFiles(e.target.files); e.target.value = ''; }} /></label>
         <button type="button" class="btn sm" onClick=${terminKnopf}
-          title=${terminLink ? `Fügt deinen Terminlink ein: ${terminLink}` : 'Terminlink einmal hinterlegen, danach fügt der Knopf ihn ein'}>
-          <${Icon} n="calendar" />Terminlink</button>
+          title=${terminLink ? tr('Fügt deinen Terminlink ein: {terminLink}', { terminLink }) : tr('Terminlink einmal hinterlegen, danach fügt der Knopf ihn ein')}>
+          <${Icon} n="calendar" />${tr('Terminlink')}</button>
       </div>
       ${linkFrage && html`<div class="termin-frage">
-        <label class="field"><span>Dein Terminlink</span>
+        <label class="field"><span>${tr('Dein Terminlink')}</span>
           <input ref=${linkRef} type="url" inputmode="url" autocomplete="url" placeholder="https://calendly.com/dein-name/30min" value=${neuerLink}
             onInput=${(e) => setNeuerLink(e.target.value)}
             onKeyDown=${(e) => { if (e.key === 'Enter') { e.preventDefault(); terminLinkSpeichern(); } if (e.key === 'Escape') { e.stopPropagation(); setLinkFrage(false); } }} /></label>
-        <p class="muted small">Einmal eintragen, dann fügt der Knopf ihn mit dem Satz „${terminSatzVon(einstellungen) || 'ohne Satz'}“ ein.
-          Satz, Link und eigene Links je Postfach änderst du in den Einstellungen unter „Terminlink“. Gilt auf allen Geräten.</p>
+        <p class="muted small">${tr('Einmal eintragen, dann fügt der Knopf ihn mit dem Satz „{satz}“ ein.', { satz: terminSatzVon(einstellungen) || tr('ohne Satz') })}
+          ${tr('Satz, Link und eigene Links je Postfach änderst du in den Einstellungen unter „Terminlink“. Gilt auf allen Geräten.')}</p>
         <div class="form-actions">
-          <button type="button" class="btn primary sm" disabled=${!neuerLink.trim()} onClick=${terminLinkSpeichern}>Speichern und einfügen</button>
-          <button type="button" class="btn link sm" onClick=${() => setLinkFrage(false)}>Abbrechen</button>
+          <button type="button" class="btn primary sm" disabled=${!neuerLink.trim()} onClick=${terminLinkSpeichern}>${tr('Speichern und einfügen')}</button>
+          <button type="button" class="btn link sm" onClick=${() => setLinkFrage(false)}>${tr('Abbrechen')}</button>
         </div>
       </div>`}
-      ${aktiv?.signatur ? html`<label class="check-line"><input type="checkbox" checked=${mitSignatur} onChange=${(e) => setMitSignatur(e.target.checked)} /> Signatur anhängen</label>
+      ${aktiv?.signatur ? html`<label class="check-line"><input type="checkbox" checked=${mitSignatur} onChange=${(e) => setMitSignatur(e.target.checked)} /> ${tr('Signatur anhängen')}</label>
         ${mitSignatur && html`<div class="mail-text quote mail-preview">${aktiv.signatur}</div>`}`
-    : html`<p class="muted small">Für dieses Postfach ist in Gmail keine Signatur hinterlegt.</p>`}
-      <label class="check-line"><input type="checkbox" checked=${verfolgen} onChange=${(e) => setVerfolgen(e.target.checked)} /> Öffnen und Klicks verfolgen</label>
-      ${verfolgen && html`<p class="muted small">Die Mail bekommt ein unsichtbares Bild, und Links in deinem Text und in der Signatur laufen über das CRM.
-        Du siehst dann bei der Mail, ob und wann sie geöffnet und welcher Link geklickt wurde. Gespeichert werden nur Zeitpunkt und Link.</p>`}
-      ${orig?.body && html`<label class="check-line"><input type="checkbox" checked=${mitVerlauf} onChange=${(e) => setMitVerlauf(e.target.checked)} /> Verlauf anhängen</label>
+    : html`<p class="muted small">${tr('Für dieses Postfach ist in Gmail keine Signatur hinterlegt.')}</p>`}
+      <label class="check-line"><input type="checkbox" checked=${verfolgen} onChange=${(e) => setVerfolgen(e.target.checked)} /> ${tr('Öffnen und Klicks verfolgen')}</label>
+      ${verfolgen && html`<p class="muted small">${tr('Die Mail bekommt ein unsichtbares Bild, und Links in deinem Text und in der Signatur laufen über das CRM. Du siehst dann bei der Mail, ob und wann sie geöffnet und welcher Link geklickt wurde. Gespeichert werden nur Zeitpunkt und Link.')}</p>`}
+      ${orig?.body && html`<label class="check-line"><input type="checkbox" checked=${mitVerlauf} onChange=${(e) => setMitVerlauf(e.target.checked)} /> ${tr('Verlauf anhängen')}</label>
         ${mitVerlauf && html`<div class="mail-text quote mail-preview">${zitatKopf}${'\n'}${orig.body}</div>`}`}
     </form>`}
   <//>`;
@@ -5468,12 +5491,12 @@ function MailSheet({ query }) {
 // Halbautomatisch: Das CRM bereitet erste Mail und Folge-Mails vor, gesendet wird jede Mail einzeln über /senden,
 // ohne Verfolgung. Antworten, Abwesenheitsnotizen, Rückläufer und die Sperrliste setzt die Datenbank selbst um.
 const KK_STATUS = {
-  wartet: ['Wartet', ''], laeuft: ['Läuft', 'laeuft'], fertig: ['Alle Mails gesendet', 'grau'],
-  beantwortet: ['Antwort', 'antwort'], abwesend: ['Abwesend', 'abwesend'], firma: ['Firma hat geantwortet', 'antwort'],
-  ruecklaeufer: ['Rückläufer', 'fehler'], gesperrt: ['Sperrliste', 'fehler'], gestoppt: ['Gestoppt', 'grau'],
+  wartet: [tr('Wartet'), ''], laeuft: [tr('Läuft'), 'laeuft'], fertig: [tr('Alle Mails gesendet'), 'grau'],
+  beantwortet: [tr('Antwort'), 'antwort'], abwesend: [tr('Abwesend'), 'abwesend'], firma: [tr('Firma hat geantwortet'), 'antwort'],
+  ruecklaeufer: [tr('Rückläufer'), 'fehler'], gesperrt: [tr('Sperrliste'), 'fehler'], gestoppt: [tr('Gestoppt'), 'grau'],
 };
 const KK_OFFEN = ['wartet', 'laeuft'];
-const KAMPAGNE_STATUS = { entwurf: 'Entwurf', aktiv: 'Aktiv', pausiert: 'Pausiert', beendet: 'Beendet' };
+const KAMPAGNE_STATUS = { entwurf: tr('Entwurf'), aktiv: tr('Aktiv'), pausiert: tr('Pausiert'), beendet: tr('Beendet') };
 const KAMPAGNE_REIHE = { aktiv: 0, entwurf: 1, pausiert: 2, beendet: 3 };
 // Neutrale Vorlage, das Repository ist öffentlich. Die echten Angaben trägt jede Person in ihrer Kampagne ein.
 const SIGNATUR_VORLAGE = `[Your name]
@@ -5529,11 +5552,11 @@ function kampagneMail(k, schritte, kk, idx) {
   const text = [fuelleVorlage(s.text, werte), String(k.signatur || '').trim()].filter(Boolean).join('\n\n');
   const hinweise = [];
   const ohneErsatz = (feld) => [...`${s1.betreff}\n${s.text}`.matchAll(KK_PLATZHALTER)].some((m) => m[1].toLowerCase() === feld && !m[2]);
-  if (!werte.vorname && ohneErsatz('vorname')) hinweise.push('Kein Vorname bekannt. Mit {{vorname|there}} steht dann „there“ da.');
-  if (!werte.firma && ohneErsatz('firma')) hinweise.push('Keine Firma am Kontakt.');
-  if (!werte.satz && /\{\{\s*satz/i.test(s.text)) hinweise.push('Noch kein persönlicher Satz für diese Firma.');
-  if (/\{\{[^}]*\}\}/.test(`${betreff}\n${text}`)) hinweise.push('Ein Platzhalter ist unbekannt und steht noch im Text.');
-  if (KK_ECKIG.test(text)) hinweise.push('Im Text oder in der Signatur steht noch eine Angabe in eckigen Klammern.');
+  if (!werte.vorname && ohneErsatz('vorname')) hinweise.push(tr('Kein Vorname bekannt. Mit {{vorname|there}} steht dann „there“ da.'));
+  if (!werte.firma && ohneErsatz('firma')) hinweise.push(tr('Keine Firma am Kontakt.'));
+  if (!werte.satz && /\{\{\s*satz/i.test(s.text)) hinweise.push(tr('Noch kein persönlicher Satz für diese Firma.'));
+  if (/\{\{[^}]*\}\}/.test(`${betreff}\n${text}`)) hinweise.push(tr('Ein Platzhalter ist unbekannt und steht noch im Text.'));
+  if (KK_ECKIG.test(text)) hinweise.push(tr('Im Text oder in der Signatur steht noch eine Angabe in eckigen Klammern.'));
   return { schritt: s, betreff, text, werte, hinweise };
 }
 
@@ -5557,8 +5580,8 @@ function kampagnenStand(d) {
       .sort((a, b) => a.naechster_am.localeCompare(b.naechster_am) || a.id - b.id);
     const neu = kontakte.filter((kk) => kk.status === 'wartet').sort((a, b) => a.id - b.id);
     const s1 = schritte.find((s) => s.nr === 1);
-    const fehlt = [!k.absender && 'Absender fehlt', !(s1?.betreff || '').trim() && 'Betreff der ersten Mail fehlt',
-      !(s1?.text || '').trim() && 'Text der ersten Mail fehlt'].filter(Boolean);
+    const fehlt = [!k.absender && tr('Absender fehlt'), !(s1?.betreff || '').trim() && tr('Betreff der ersten Mail fehlt'),
+      !(s1?.text || '').trim() && tr('Text der ersten Mail fehlt')].filter(Boolean);
     const frei = Math.max(0, (k.tageslimit || 20) - heuteGesendet);
     const dran = k.status === 'aktiv' && !fehlt.length ? [...folge, ...neu].slice(0, frei) : [];
     out.set(k.id, { schritte, kontakte, heuteGesendet, folge, neu, fehlt, frei, dran });
@@ -5570,7 +5593,7 @@ function kampagnenStand(d) {
 function dranText(st) {
   const f = st.dran.filter((kk) => kk.status === 'laeuft').length;
   const n = st.dran.length - f;
-  return [f && `${f} ${f === 1 ? 'Folge-Mail' : 'Folge-Mails'}`, n && `${n} ${n === 1 ? 'erste Mail' : 'erste Mails'}`].filter(Boolean).join(' und ') + '.';
+  return [f && `${f === 1 ? tr('1 Folge-Mail') : tr('{f} Folge-Mails', { f })}`, n && `${n === 1 ? tr('1 erste Mail') : tr('{n} erste Mails', { n })}`].filter(Boolean).join(tr(' und ')) + '.';
 }
 const kkName = (kk, idx) => idx.person.get(kk.person_id)?.name || kk.email;
 const kkAngeschrieben = (l) => l.filter((kk) => kk.schritt > 0);
@@ -5596,29 +5619,28 @@ function KampagnenPage() {
   const liste = [...kampagnen].sort((a, b) => (KAMPAGNE_REIHE[a.status] ?? 9) - (KAMPAGNE_REIHE[b.status] ?? 9) || byUpdatedDesc(a, b));
   const dranGesamt = [...stand.values()].reduce((n, s) => n + s.dran.length, 0);
   return html`<div class="page kampagnen-page">
-    <${PageHead} title="Kampagnen" count=${kampagnen.length} />
-    <p class="muted small seite-text">Eine Kampagne ist eine erste Mail mit Folge-Mails an eine Liste von Kontakten. Das CRM bereitet jede Mail vor,
-      du schickst sie mit einem Klick ab. Antwortet jemand, kommt eine Abwesenheitsnotiz oder eine Mail zurück, hält die Kampagne für diese Person von selbst an.</p>
+    <${PageHead} title=${tr('Kampagnen')} count=${kampagnen.length} />
+    <p class="muted small seite-text">${tr('Eine Kampagne ist eine erste Mail mit Folge-Mails an eine Liste von Kontakten. Das CRM bereitet jede Mail vor, du schickst sie mit einem Klick ab. Antwortet jemand, kommt eine Abwesenheitsnotiz oder eine Mail zurück, hält die Kampagne für diese Person von selbst an.')}</p>
     <form class="toolbar wrap" onSubmit=${anlegen}>
-      <input class="kampagne-neu" value=${name} maxlength="120" placeholder="Name der neuen Kampagne" aria-label="Name der neuen Kampagne"
+      <input class="kampagne-neu" value=${name} maxlength="120" placeholder=${tr('Name der neuen Kampagne')} aria-label=${tr('Name der neuen Kampagne')}
         onInput=${(e) => setName(e.target.value)} />
-      <button class="btn primary" disabled=${!name.trim() || busy}><${Icon} n="plus" />Neue Kampagne</button>
+      <button class="btn primary" disabled=${!name.trim() || busy}><${Icon} n="plus" />${tr('Neue Kampagne')}</button>
     </form>
-    ${dranGesamt > 0 && html`<p class="kampagne-dran-hinweis"><${Icon} n="send" />Heute sind ${dranGesamt} ${dranGesamt === 1 ? 'Mail' : 'Mails'} dran.</p>`}
+    ${dranGesamt > 0 && html`<p class="kampagne-dran-hinweis"><${Icon} n="send" />${tr('Heute sind')} ${dranGesamt === 1 ? tr('1 Mail') : tr('{dranGesamt} Mails', { dranGesamt })} ${tr('dran.')}</p>`}
     <div class="list">
       ${liste.map((k) => {
         const s = stand.get(k.id);
         const angeschrieben = kkAngeschrieben(s.kontakte).length;
         const antworten = kkAntworten(s.kontakte).length;
-        const sub = [k.absender || 'noch ohne Absender', `${s.kontakte.length} ${s.kontakte.length === 1 ? 'Kontakt' : 'Kontakte'}`,
-          `${angeschrieben} angeschrieben`, `${antworten} ${antworten === 1 ? 'Antwort' : 'Antworten'}`].join(' · ');
+        const sub = [k.absender || tr('noch ohne Absender'), `${s.kontakte.length === 1 ? tr('1 Kontakt') : tr('{n} Kontakte', { n: s.kontakte.length })}`,
+          tr('{angeschrieben} angeschrieben', { angeschrieben }), `${antworten === 1 ? tr('1 Antwort') : tr('{antworten} Antworten', { antworten })}`].join(' · ');
         return html`<a key=${k.id} class="row" href=${`#/kampagne/${k.id}`}>
           <div class="row-main"><div class="row-title">${k.name}</div><div class="row-sub">${sub}</div></div>
-          ${s.dran.length > 0 && html`<span class="badge kk-laeuft">${s.dran.length} heute</span>`}
+          ${s.dran.length > 0 && html`<span class="badge kk-laeuft">${s.dran.length} ${tr('heute')}</span>`}
           <span class=${'badge kampagne-' + k.status}>${KAMPAGNE_STATUS[k.status]}</span>
         </a>`;
       })}
-      ${liste.length === 0 && html`<p class="muted pad">Noch keine Kampagne. Gib oben einen Namen ein, zum Beispiel „Hotels Region Nord“.</p>`}
+      ${liste.length === 0 && html`<p class="muted pad">${tr('Noch keine Kampagne. Gib oben einen Namen ein, zum Beispiel „Hotels Region Nord“.')}</p>`}
     </div>
     <${SperrlisteTile} />
   </div>`;
@@ -5629,33 +5651,32 @@ function SperrlisteTile() {
   const [eintrag, setEintrag] = useState('');
   const [q, setQ] = useState('');
   const [alle, setAlle] = useState(false);
-  const GRUND = { abmeldung: 'Abmeldung', ruecklaeufer: 'Rückläufer', manuell: 'Von Hand' };
+  const GRUND = { abmeldung: tr('Abmeldung'), ruecklaeufer: tr('Rückläufer'), manuell: tr('Von Hand') };
   async function add(e) {
     e.preventDefault();
     const v = eintrag.trim().toLowerCase();
     if (!/^(@[^@\s]+\.[^@\s]+|[^@\s]+@[^@\s]+\.[^@\s]+)$/.test(v)) {
-      actions.fail(new Error('Bitte eine Mailadresse oder eine Domain mit @ davor eintragen, etwa @firma.com.'));
+      actions.fail(new Error(tr('Bitte eine Mailadresse oder eine Domain mit @ davor eintragen, etwa @firma.com.')));
       return;
     }
     try { await actions.sperren(v, 'manuell'); setEintrag(''); } catch { /* Meldung kommt über fail */ }
   }
   const liste = [...sperrliste].filter((s) => matches(q, s.eintrag, s.notiz || '')).sort((a, b) => ts(b.created_at) - ts(a.created_at));
   return html`<section class="tile sperrliste">
-    <h2>Sperrliste <span class="count">${sperrliste.length}</span></h2>
-    <p class="muted small">Diese Adressen und Domains bekommen keine Kampagnen-Mail mehr. Abmeldungen und Rückläufer landen hier von selbst,
-      eine ganze Firma sperrst du mit @ und der Domain.</p>
+    <h2>${tr('Sperrliste')} <span class="count">${sperrliste.length}</span></h2>
+    <p class="muted small">${tr('Diese Adressen und Domains bekommen keine Kampagnen-Mail mehr. Abmeldungen und Rückläufer landen hier von selbst, eine ganze Firma sperrst du mit @ und der Domain.')}</p>
     <form class="toolbar wrap" onSubmit=${add}>
-      <input value=${eintrag} placeholder="name@firma.com oder @firma.com" aria-label="Adresse oder Domain sperren" onInput=${(e) => setEintrag(e.target.value)} />
-      <button class="btn" disabled=${!eintrag.trim()}>Sperren</button>
-      ${sperrliste.length > 8 && html`<${SearchBox} value=${q} onInput=${setQ} placeholder="In der Sperrliste suchen" />`}
+      <input value=${eintrag} placeholder=${tr('name@firma.com oder @firma.com')} aria-label=${tr('Adresse oder Domain sperren')} onInput=${(e) => setEintrag(e.target.value)} />
+      <button class="btn" disabled=${!eintrag.trim()}>${tr('Sperren')}</button>
+      ${sperrliste.length > 8 && html`<${SearchBox} value=${q} onInput=${setQ} placeholder=${tr('In der Sperrliste suchen')} />`}
     </form>
     ${liste.slice(0, alle ? undefined : 8).map((s) => html`<div key=${s.id} class="sperr-zeile">
       <span class="sperr-eintrag">${s.eintrag}</span>
       <span class="muted small">${GRUND[s.grund] || s.grund} · ${shortDate(s.created_at)}</span>
-      <button type="button" class="chip-x" title="Von der Sperrliste nehmen" aria-label=${`${s.eintrag} von der Sperrliste nehmen`}
-        onClick=${() => { if (confirm(`${s.eintrag} wieder freigeben? Kontakte, die deswegen gesperrt sind, bleiben gesperrt.`)) actions.drop('sperrliste', s.id).catch(() => {}); }}>×</button>
+      <button type="button" class="chip-x" title=${tr('Von der Sperrliste nehmen')} aria-label=${tr('{eintrag} von der Sperrliste nehmen', { eintrag: s.eintrag })}
+        onClick=${() => { if (confirm(tr('{eintrag} wieder freigeben? Kontakte, die deswegen gesperrt sind, bleiben gesperrt.', { eintrag: s.eintrag }))) actions.drop('sperrliste', s.id).catch(() => {}); }}>×</button>
     </div>`)}
-    ${liste.length > 8 && !alle && html`<button type="button" class="btn link sm" onClick=${() => setAlle(true)}>Alle ${liste.length} anzeigen</button>`}
+    ${liste.length > 8 && !alle && html`<button type="button" class="btn link sm" onClick=${() => setAlle(true)}>${tr('Alle {n} anzeigen', { n: liste.length })}</button>`}
   </section>`;
 }
 
@@ -5677,7 +5698,7 @@ function KampagnePage({ id }) {
   const [hinzu, setHinzu] = useState(false);
   // Antworten und Rückläufer setzt die Datenbank, deshalb beim Öffnen den frischen Stand holen
   useEffect(() => { if (k) actions.kampagneNeuLaden(k.id).catch(() => {}); }, [k?.id]);
-  if (!k) return html`<${NotFound} what="Kampagne" href="#/kampagnen" />`;
+  if (!k) return html`<${NotFound} what=${tr('Kampagne')} href="#/kampagnen" />`;
   const st = stand.get(k.id);
   const angeschrieben = kkAngeschrieben(st.kontakte).length;
   const antworten = kkAntworten(st.kontakte).length;
@@ -5686,52 +5707,52 @@ function KampagnePage({ id }) {
   const gesendetGesamt = st.kontakte.reduce((n, kk) => n + kk.schritt, 0);
 
   async function status(neu) {
-    if (neu === 'aktiv' && st.fehlt.length) { actions.fail(new Error(`Noch nicht startklar: ${st.fehlt.join(', ')}.`)); return; }
+    if (neu === 'aktiv' && st.fehlt.length) { actions.fail(new Error(tr('Noch nicht startklar: {0}.', { 0: st.fehlt.join(', ') }))); return; }
     if (neu === 'aktiv' && KK_ECKIG.test(k.signatur || '')
-      && !confirm('In der Signatur stehen noch Angaben in eckigen Klammern, etwa [number]. Trotzdem starten?')) return;
+      && !confirm(tr('In der Signatur stehen noch Angaben in eckigen Klammern, etwa [number]. Trotzdem starten?'))) return;
     try { await actions.save('kampagnen', { id: k.id, status: neu }); } catch { /* Meldung kommt über fail */ }
   }
   async function loeschen() {
-    if (!confirm(`Kampagne „${k.name}“ mit allen Mails und Kontakten der Kampagne löschen? Kontakte im CRM bleiben.`)) return;
+    if (!confirm(tr('Kampagne „{name}“ mit allen Mails und Kontakten der Kampagne löschen? Kontakte im CRM bleiben.', { name: k.name }))) return;
     try { await actions.remove('kampagnen', k.id); go('#/kampagnen', true); } catch { /* Meldung kommt über fail */ }
   }
 
   return html`<div class="page detail kampagne-page">
-    <a class="back" href="#/kampagnen"><${Icon} n="back" />Kampagnen</a>
+    <a class="back" href="#/kampagnen"><${Icon} n="back" />${tr('Kampagnen')}</a>
     <div class="kampagne-kopf">
       <h1>${k.name}</h1>
       <span class=${'badge kampagne-' + k.status}>${KAMPAGNE_STATUS[k.status]}</span>
       <div class="kampagne-knoepfe">
         ${k.status !== 'aktiv' && k.status !== 'beendet' && html`<button class="btn primary sm" onClick=${() => status('aktiv')}>
-          <${Icon} n="send" />${k.status === 'pausiert' ? 'Fortsetzen' : 'Starten'}</button>`}
-        ${k.status === 'aktiv' && html`<button class="btn sm" onClick=${() => status('pausiert')}>Pausieren</button>`}
-        ${k.status !== 'beendet' && k.status !== 'entwurf' && html`<button class="btn sm ghost" onClick=${() => status('beendet')}>Beenden</button>`}
-        ${k.status === 'beendet' && html`<button class="btn sm" onClick=${() => status('pausiert')}>Wieder öffnen</button>`}
-        ${gesendetGesamt === 0 && html`<button class="btn sm ghost danger" onClick=${loeschen}><${Icon} n="trash" />Löschen</button>`}
+          <${Icon} n="send" />${k.status === 'pausiert' ? tr('Fortsetzen') : tr('Starten')}</button>`}
+        ${k.status === 'aktiv' && html`<button class="btn sm" onClick=${() => status('pausiert')}>${tr('Pausieren')}</button>`}
+        ${k.status !== 'beendet' && k.status !== 'entwurf' && html`<button class="btn sm ghost" onClick=${() => status('beendet')}>${tr('Beenden')}</button>`}
+        ${k.status === 'beendet' && html`<button class="btn sm" onClick=${() => status('pausiert')}>${tr('Wieder öffnen')}</button>`}
+        ${gesendetGesamt === 0 && html`<button class="btn sm ghost danger" onClick=${loeschen}><${Icon} n="trash" />${tr('Löschen')}</button>`}
       </div>
     </div>
     <div class="sales-kpis">
-      <div class="kpi"><span class="kpi-label">Kontakte</span><b class="kpi-num">${st.kontakte.length}</b>
-        <span class="kpi-sub">${st.neu.length} warten auf die erste Mail</span></div>
-      <div class="kpi"><span class="kpi-label">Angeschrieben</span><b class="kpi-num">${angeschrieben}</b>
-        <span class="kpi-sub">${gesendetGesamt} ${gesendetGesamt === 1 ? 'Mail' : 'Mails'} gesendet</span></div>
-      <div class="kpi"><span class="kpi-label"><span class="kpi-dot gewonnen"></span>Antworten</span><b class="kpi-num">${antworten}</b>
-        <span class="kpi-sub">${quote === null ? 'noch niemand angeschrieben' : `${quote}% der Angeschriebenen`}</span></div>
-      <div class="kpi"><span class="kpi-label"><span class="kpi-dot verloren"></span>Rückläufer und gesperrt</span><b class="kpi-num">${probleme}</b>
-        <span class="kpi-sub">${angeschrieben ? `${Math.round((100 * st.kontakte.filter((kk) => kk.status === 'ruecklaeufer').length) / angeschrieben)}% Rückläufer, gut sind unter 2%` : 'Adressen vorher prüfen'}</span></div>
+      <div class="kpi"><span class="kpi-label">${tr('Kontakte')}</span><b class="kpi-num">${st.kontakte.length}</b>
+        <span class="kpi-sub">${st.neu.length} ${tr('warten auf die erste Mail')}</span></div>
+      <div class="kpi"><span class="kpi-label">${tr('Angeschrieben')}</span><b class="kpi-num">${angeschrieben}</b>
+        <span class="kpi-sub">${gesendetGesamt === 1 ? tr('1 Mail') : tr('{gesendetGesamt} Mails', { gesendetGesamt })} ${tr('gesendet')}</span></div>
+      <div class="kpi"><span class="kpi-label"><span class="kpi-dot gewonnen"></span>${tr('Antworten')}</span><b class="kpi-num">${antworten}</b>
+        <span class="kpi-sub">${quote === null ? tr('noch niemand angeschrieben') : tr('{quote}% der Angeschriebenen', { quote })}</span></div>
+      <div class="kpi"><span class="kpi-label"><span class="kpi-dot verloren"></span>${tr('Rückläufer und gesperrt')}</span><b class="kpi-num">${probleme}</b>
+        <span class="kpi-sub">${angeschrieben ? tr('{0}% Rückläufer, gut sind unter 2%', { 0: Math.round((100 * st.kontakte.filter((kk) => kk.status === 'ruecklaeufer').length) / angeschrieben) }) : tr('Adressen vorher prüfen')}</span></div>
     </div>
     <div class="kampagne-grid">
       <div>
         <section class="tile kampagne-heute">
-          <h2>Heute dran <span class="count">${st.dran.length}</span></h2>
-          ${k.status !== 'aktiv' ? html`<p class="muted small">${k.status === 'entwurf' ? 'Die Kampagne läuft noch nicht. Mit „Starten“ oben geht es los.'
-              : k.status === 'pausiert' ? 'Die Kampagne ist pausiert.' : 'Die Kampagne ist beendet.'}</p>`
-          : st.fehlt.length ? html`<p class="warnung">Noch nicht startklar: ${st.fehlt.join(', ')}.</p>`
-          : st.dran.length ? html`<p class="muted small">${dranText(st)} Heute schon gesendet: ${st.heuteGesendet} von ${k.tageslimit}.</p>
-              <button class="btn primary" onClick=${() => setMailOffen(true)}><${Icon} n="send" />Mails abarbeiten</button>`
-          : html`<p class="muted small">${st.frei === 0 ? `Die Tagesgrenze von ${k.tageslimit} Mails ist für heute erreicht.`
-              : st.neu.length || st.kontakte.some((kk) => kk.status === 'laeuft') ? 'Für heute ist alles erledigt.'
-              : 'Noch keine Kontakte, die auf eine Mail warten.'}</p>`}
+          <h2>${tr('Heute dran')} <span class="count">${st.dran.length}</span></h2>
+          ${k.status !== 'aktiv' ? html`<p class="muted small">${k.status === 'entwurf' ? tr('Die Kampagne läuft noch nicht. Mit „Starten“ oben geht es los.')
+              : k.status === 'pausiert' ? tr('Die Kampagne ist pausiert.') : tr('Die Kampagne ist beendet.')}</p>`
+          : st.fehlt.length ? html`<p class="warnung">${tr('Noch nicht startklar:')} ${st.fehlt.join(', ')}.</p>`
+          : st.dran.length ? html`<p class="muted small">${dranText(st)} ${tr('Heute schon gesendet:')} ${st.heuteGesendet} ${tr('von')} ${k.tageslimit}.</p>
+              <button class="btn primary" onClick=${() => setMailOffen(true)}><${Icon} n="send" />${tr('Mails abarbeiten')}</button>`
+          : html`<p class="muted small">${st.frei === 0 ? tr('Die Tagesgrenze von {tageslimit} Mails ist für heute erreicht.', { tageslimit: k.tageslimit })
+              : st.neu.length || st.kontakte.some((kk) => kk.status === 'laeuft') ? tr('Für heute ist alles erledigt.')
+              : tr('Noch keine Kontakte, die auf eine Mail warten.')}</p>`}
         </section>
         <${KampagneKontakte} k=${k} st=${st} onHinzu=${() => setHinzu(true)} />
       </div>
@@ -5757,27 +5778,26 @@ function KampagneEinstellungen({ k }) {
   };
   const boxen = absender || [];
   return html`<section class="tile">
-    <h2>Einstellungen</h2>
+    <h2>${tr('Einstellungen')}</h2>
     <div class="form">
-      <label class="field"><span>Name</span><input value=${name} maxlength="120" onInput=${(e) => setName(e.target.value)}
+      <label class="field"><span>${tr('Name')}</span><input value=${name} maxlength="120" onInput=${(e) => setName(e.target.value)}
         onBlur=${() => name.trim() && speichern('name', name.trim())} /></label>
-      <label class="field"><span>Senden von</span>
+      <label class="field"><span>${tr('Senden von')}</span>
         <select value=${k.absender || ''} onChange=${(e) => speichern('absender', e.target.value || null)}>
-          <option value="">Bitte wählen</option>
+          <option value="">${tr('Bitte wählen')}</option>
           ${k.absender && !boxen.some((b) => b.address === k.absender) && html`<option value=${k.absender}>${k.absender}</option>`}
           ${boxen.map((b) => html`<option key=${b.address} value=${b.address}>${b.address}</option>`)}
         </select></label>
-      ${absender && !boxen.length && html`<p class="muted small">Noch darf kein Postfach senden. Das schaltest du in den Einstellungen bei einem Postfach frei.</p>`}
-      <p class="muted small">Für Kaltakquise am besten ein eigenes Postfach auf einer eigenen Domain, nicht das Hauptpostfach.</p>
-      <label class="field"><span>Höchstens Mails am Tag</span><input type="number" min="1" max="100" value=${limit}
+      ${absender && !boxen.length && html`<p class="muted small">${tr('Noch darf kein Postfach senden. Das schaltest du in den Einstellungen bei einem Postfach frei.')}</p>`}
+      <p class="muted small">${tr('Für Kaltakquise am besten ein eigenes Postfach auf einer eigenen Domain, nicht das Hauptpostfach.')}</p>
+      <label class="field"><span>${tr('Höchstens Mails am Tag')}</span><input type="number" min="1" max="100" value=${limit}
         onInput=${(e) => setLimit(e.target.value)}
         onBlur=${() => { const n = Math.min(100, Math.max(1, Math.round(Number(limit) || 20))); setLimit(String(n)); speichern('tageslimit', n); }} /></label>
-      <p class="muted small">Ein neues Postfach fängt mit 5 bis 10 am Tag an und steigt über drei bis vier Wochen auf 20 bis 25.</p>
-      <label class="field"><span>Signatur und Pflichtangaben</span>
+      <p class="muted small">${tr('Ein neues Postfach fängt mit 5 bis 10 am Tag an und steigt über drei bis vier Wochen auf 20 bis 25.')}</p>
+      <label class="field"><span>${tr('Signatur und Pflichtangaben')}</span>
         <textarea rows="9" value=${signatur} onInput=${(e) => setSignatur(e.target.value)} onBlur=${() => speichern('signatur', signatur)}></textarea></label>
-      <p class="muted small">Steht unter jeder Mail der Kampagne, die Gmail-Signatur bleibt bei Kampagnen weg. Dazu gehören Firmenname, Registernummer,
-        Sitz, woher die Adresse stammt, ein Link zur Datenschutzerklärung und wie man sich abmeldet.
-        ${KK_ECKIG.test(signatur) && html` <span class="warnung">Es stehen noch Angaben in eckigen Klammern darin.</span>`}</p>
+      <p class="muted small">${tr('Steht unter jeder Mail der Kampagne, die Gmail-Signatur bleibt bei Kampagnen weg. Dazu gehören Firmenname, Registernummer, Sitz, woher die Adresse stammt, ein Link zur Datenschutzerklärung und wie man sich abmeldet.')}
+        ${KK_ECKIG.test(signatur) && html` <span class="warnung">${tr('Es stehen noch Angaben in eckigen Klammern darin.')}</span>`}</p>
     </div>
   </section>`;
 }
@@ -5795,15 +5815,13 @@ function KampagneSchritte({ k, st }) {
   }
   const muster = st.kontakte.find((kk) => kk.status === 'wartet') || st.kontakte[0];
   return html`<section class="tile">
-    <h2>Mails <span class="count">${schritte.length}</span></h2>
-    <p class="muted small">Platzhalter: {{vorname}}, {{nachname}}, {{firma}} und {{satz}} für den persönlichen Satz je Kontakt.
-      Mit {{vorname|there}} steht „there“ da, wenn kein Vorname bekannt ist. Folge-Mails gehen als Antwort im selben Verlauf,
-      ihr Betreff ist der der ersten Mail.</p>
+    <h2>${tr('Mails')} <span class="count">${schritte.length}</span></h2>
+    <p class="muted small">${tr('Platzhalter: {{vorname}}, {{nachname}}, {{firma}} und {{satz}} für den persönlichen Satz je Kontakt. Mit {{vorname|there}} steht „there“ da, wenn kein Vorname bekannt ist. Folge-Mails gehen als Antwort im selben Verlauf, ihr Betreff ist der der ersten Mail.')}</p>
     ${schritte.map((s) => html`<${SchrittEditor} key=${s.id} s=${s} gesperrt=${erreicht(s.nr)} />`)}
     <div class="form-actions">
-      ${schritte.length < 10 && html`<button type="button" class="btn sm" onClick=${neu}><${Icon} n="plus" />Folge-Mail</button>`}
+      ${schritte.length < 10 && html`<button type="button" class="btn sm" onClick=${neu}><${Icon} n="plus" />${tr('Folge-Mail')}</button>`}
       ${letzter && letzter.nr > 1 && !erreicht(letzter.nr) && html`<button type="button" class="btn sm ghost"
-        onClick=${() => actions.drop('kampagne_schritte', letzter.id).catch(() => {})}>Letzte Folge-Mail entfernen</button>`}
+        onClick=${() => actions.drop('kampagne_schritte', letzter.id).catch(() => {})}>${tr('Letzte Folge-Mail entfernen')}</button>`}
     </div>
     ${muster && html`<${KampagneVorschau} k=${k} st=${st} kk=${muster} name=${kkName(muster, idx)} />`}
   </section>`;
@@ -5820,17 +5838,17 @@ function SchrittEditor({ s, gesperrt }) {
   };
   return html`<div class="schritt">
     <div class="schritt-kopf">
-      <b>${s.nr === 1 ? 'Erste Mail' : `Folge-Mail ${s.nr - 1}`}</b>
-      ${s.nr > 1 && html`<label class="schritt-abstand">nach <input type="number" min="1" max="60" value=${abstand}
+      <b>${s.nr === 1 ? tr('Erste Mail') : tr('Folge-Mail {0}', { 0: s.nr - 1 })}</b>
+      ${s.nr > 1 && html`<label class="schritt-abstand">${tr('nach')} <input type="number" min="1" max="60" value=${abstand}
         onInput=${(e) => setAbstand(e.target.value)}
         onBlur=${() => { const n = Math.min(60, Math.max(1, Math.round(Number(abstand) || 3))); setAbstand(String(n)); speichern('abstand_tage', n); }} />
-        Werktagen ohne Antwort</label>`}
-      ${gesperrt && html`<span class="muted small">schon an Kontakte gesendet</span>`}
+        ${tr('Werktagen ohne Antwort')}</label>`}
+      ${gesperrt && html`<span class="muted small">${tr('schon an Kontakte gesendet')}</span>`}
     </div>
-    ${s.nr === 1 && html`<label class="field"><span>Betreff</span><input value=${betreff} maxlength="300"
+    ${s.nr === 1 && html`<label class="field"><span>${tr('Betreff')}</span><input value=${betreff} maxlength="300"
       onInput=${(e) => setBetreff(e.target.value)} onBlur=${() => speichern('betreff', betreff)} /></label>`}
-    <label class="field"><span>Text</span><textarea rows=${s.nr === 1 ? 9 : 5} value=${text}
-      placeholder=${s.nr === 1 ? 'Hi {{vorname|there}},\n\n{{satz}}\n\n…' : 'Kurze Nachfrage zur Mail von letzter Woche …'}
+    <label class="field"><span>${tr('Text')}</span><textarea rows=${s.nr === 1 ? 9 : 5} value=${text}
+      placeholder=${s.nr === 1 ? tr('Hi {{vorname|there}},\n\n{{satz}}\n\n…') : tr('Kurze Nachfrage zur Mail von letzter Woche …')}
       onInput=${(e) => setText(e.target.value)} onBlur=${() => speichern('text', text)}></textarea></label>
   </div>`;
 }
@@ -5842,21 +5860,21 @@ function KampagneVorschau({ k, st, kk, name }) {
   const m = kampagneMail(k, st.schritte, { ...kk, schritt: s - 1 }, idx);
   if (!m) return null;
   return html`<details class="kampagne-vorschau">
-    <summary>Vorschau für ${name}</summary>
+    <summary>${tr('Vorschau für')} ${name}</summary>
     ${st.schritte.length > 1 && html`<div class="seg small">${st.schritte.map((x) => html`<button type="button" key=${x.id}
-      class=${'seg-btn' + (x.nr === s ? ' on' : '')} onClick=${() => setNr(x.nr)}>${x.nr === 1 ? 'Erste' : `Folge ${x.nr - 1}`}</button>`)}</div>`}
-    <p class="small"><b>${m.betreff || '(ohne Betreff)'}</b></p>
+      class=${'seg-btn' + (x.nr === s ? ' on' : '')} onClick=${() => setNr(x.nr)}>${x.nr === 1 ? tr('Erste') : tr('Folge {0}', { 0: x.nr - 1 })}</button>`)}</div>`}
+    <p class="small"><b>${m.betreff || tr('(ohne Betreff)')}</b></p>
     <div class="mail-text quote"><${LinkText} text=${m.text} /></div>
     ${m.hinweise.map((h) => html`<p class="warnung" key=${h}>${h}</p>`)}
   </details>`;
 }
 
 const KK_FILTER = [
-  ['dran', 'Heute dran', (kk, st) => st.dran.includes(kk)],
-  ['offen', 'Offen', (kk) => ['wartet', 'laeuft', 'abwesend'].includes(kk.status)],
-  ['antwort', 'Antworten', (kk) => ['beantwortet', 'firma'].includes(kk.status)],
-  ['ende', 'Beendet', (kk) => ['fertig', 'gestoppt', 'ruecklaeufer', 'gesperrt'].includes(kk.status)],
-  ['alle', 'Alle', () => true],
+  ['dran', tr('Heute dran'), (kk, st) => st.dran.includes(kk)],
+  ['offen', tr('Offen'), (kk) => ['wartet', 'laeuft', 'abwesend'].includes(kk.status)],
+  ['antwort', tr('Antworten'), (kk) => ['beantwortet', 'firma'].includes(kk.status)],
+  ['ende', tr('Beendet'), (kk) => ['fertig', 'gestoppt', 'ruecklaeufer', 'gesperrt'].includes(kk.status)],
+  ['alle', tr('Alle'), () => true],
 ];
 
 function KampagneKontakte({ k, st, onHinzu }) {
@@ -5879,15 +5897,15 @@ function KampagneKontakte({ k, st, onHinzu }) {
     && matches(q, kk.email, kkName(kk, idx), idx.org.get(kk.org_id)?.name || ''))
     .sort((a, b) => ts(b.antwort_am || b.gesendet_am || b.created_at) - ts(a.antwort_am || a.gesendet_am || a.created_at));
   return html`<section class="tile">
-    <h2>Kontakte <span class="count">${st.kontakte.length}</span>
-      <button type="button" class="btn sm kopf-knopf" onClick=${onHinzu}><${Icon} n="plus" />Hinzufügen</button></h2>
+    <h2>${tr('Kontakte')} <span class="count">${st.kontakte.length}</span>
+      <button type="button" class="btn sm kopf-knopf" onClick=${onHinzu}><${Icon} n="plus" />${tr('Hinzufügen')}</button></h2>
     <div class="seg small wrap kk-filter">${KK_FILTER.map((f) => html`<button type="button" key=${f[0]}
       class=${'seg-btn' + (f[0] === pruef[0] ? ' on' : '')} onClick=${() => setFilter(f[0])}>${f[1]} ${zahl(f)}</button>`)}</div>
-    ${st.kontakte.length > 10 && html`<${SearchBox} value=${q} onInput=${setQ} placeholder="Name, Firma oder Adresse" />`}
+    ${st.kontakte.length > 10 && html`<${SearchBox} value=${q} onInput=${setQ} placeholder=${tr('Name, Firma oder Adresse')} />`}
     <div class="kk-liste">
       ${liste.slice(0, limit).map((kk) => html`<${KkZeile} key=${kk.id} kk=${kk} k=${k} st=${st} antwort=${antworten.get(kk.antwort_email_id)} />`)}
-      ${liste.length > limit && html`<button type="button" class="btn ghost full" onClick=${() => setLimit(limit + 100)}>Weitere anzeigen</button>`}
-      ${liste.length === 0 && html`<p class="muted small">${st.kontakte.length ? 'Hier gerade niemand.' : 'Noch keine Kontakte in dieser Kampagne.'}</p>`}
+      ${liste.length > limit && html`<button type="button" class="btn ghost full" onClick=${() => setLimit(limit + 100)}>${tr('Weitere anzeigen')}</button>`}
+      ${liste.length === 0 && html`<p class="muted small">${st.kontakte.length ? tr('Hier gerade niemand.') : tr('Noch keine Kontakte in dieser Kampagne.')}</p>`}
     </div>
   </section>`;
 }
@@ -5900,8 +5918,8 @@ function KkZeile({ kk, k, st, antwort }) {
   const [label, cls] = KK_STATUS[kk.status] || [kk.status, ''];
   const gesamt = st.schritte.length;
   const meta = [org?.name, kk.email,
-    kk.schritt > 0 && `${kk.schritt} von ${gesamt} gesendet`,
-    kk.status === 'laeuft' && kk.naechster_am && `nächste ${dueInfo(kk.naechster_am)?.label || kk.naechster_am}`].filter(Boolean).join(' · ');
+    kk.schritt > 0 && tr('{schritt} von {gesamt} gesendet', { schritt: kk.schritt, gesamt }),
+    kk.status === 'laeuft' && kk.naechster_am && tr('nächste {0}', { 0: dueInfo(kk.naechster_am)?.label || kk.naechster_am })].filter(Boolean).join(' · ');
   const setze = (fields, text) => actions.kkAendern(kk, fields, text);
   const snippet = antwort ? String(antwort.snippet || antwort.body || '').replace(/\s+/g, ' ').slice(0, 220) : '';
   const klingtNachAbmeldung = antwort && KK_ABMELDUNG.test(`${antwort.subject || ''} ${antwort.snippet || antwort.body || ''}`);
@@ -5913,23 +5931,23 @@ function KkZeile({ kk, k, st, antwort }) {
     </div>
     <div class="kk-aktionen">
       <span class=${'badge kk-' + (cls || 'wartet')}>${label}</span>
-      ${kk.status === 'abwesend' && html`<button class="btn xs" onClick=${() => setze({ status: 'laeuft', naechster_am: todayStr() }, 'läuft wieder')}>Weiter senden</button>`}
-      ${KK_OFFEN.includes(kk.status) || kk.status === 'abwesend' ? html`<button class="btn xs ghost" onClick=${() => setze({ status: 'gestoppt', naechster_am: null }, 'angehalten')}>Stoppen</button>`
-      : kk.status === 'gestoppt' && html`<button class="btn xs ghost" onClick=${() => setze(kk.schritt === 0 ? { status: 'wartet' } : { status: 'laeuft', naechster_am: todayStr() }, 'läuft wieder')}>Fortsetzen</button>`}
-      ${kk.status === 'wartet' && html`<button class="chip-x" title="Aus der Kampagne nehmen" aria-label=${`${kk.email} aus der Kampagne nehmen`}
+      ${kk.status === 'abwesend' && html`<button class="btn xs" onClick=${() => setze({ status: 'laeuft', naechster_am: todayStr() }, tr('läuft wieder'))}>${tr('Weiter senden')}</button>`}
+      ${KK_OFFEN.includes(kk.status) || kk.status === 'abwesend' ? html`<button class="btn xs ghost" onClick=${() => setze({ status: 'gestoppt', naechster_am: null }, 'angehalten')}>${tr('Stoppen')}</button>`
+      : kk.status === 'gestoppt' && html`<button class="btn xs ghost" onClick=${() => setze(kk.schritt === 0 ? { status: 'wartet' } : { status: 'laeuft', naechster_am: todayStr() }, tr('läuft wieder'))}>${tr('Fortsetzen')}</button>`}
+      ${kk.status === 'wartet' && html`<button class="chip-x" title=${tr('Aus der Kampagne nehmen')} aria-label=${tr('{email} aus der Kampagne nehmen', { email: kk.email })}
         onClick=${() => actions.drop('kampagne_kontakte', kk.id).catch(() => {})}>×</button>`}
     </div>
-    ${kk.status === 'wartet' && html`<input class="kk-satz" value=${satz} maxlength="500" placeholder="Persönlicher Satz für {{satz}}, etwa ein Ablauf, der dort heute von Hand läuft"
-      aria-label="Persönlicher Satz" onInput=${(e) => setSatz(e.target.value)}
+    ${kk.status === 'wartet' && html`<input class="kk-satz" value=${satz} maxlength="500" placeholder=${tr('Persönlicher Satz für {{satz}}, etwa ein Ablauf, der dort heute von Hand läuft')}
+      aria-label=${tr('Persönlicher Satz')} onInput=${(e) => setSatz(e.target.value)}
       onBlur=${() => { if (satz.trim() !== (kk.satz || '')) setze({ satz: satz.trim() }); }} />`}
     ${antwort && html`<div class="kk-antwort">
       <div class="muted small">${antwort.from_name || antwort.from_email} · ${fullDate(antwort.sent_at)}</div>
       <div>${snippet}</div>
       <div class="kk-antwort-knoepfe">
-        <a class="btn xs" href=${`#/mail/neu?antwort=${antwort.id}`}><${Icon} n="reply" />Antworten</a>
-        ${p && ['beantwortet', 'firma'].includes(kk.status) && html`<a class="btn xs ghost" href=${`#/karte/neu?kontakt=${p.id}`}><${Icon} n="plus" />Deal anlegen</a>`}
+        <a class="btn xs" href=${`#/mail/neu?antwort=${antwort.id}`}><${Icon} n="reply" />${tr('Antworten')}</a>
+        ${p && ['beantwortet', 'firma'].includes(kk.status) && html`<a class="btn xs ghost" href=${`#/karte/neu?kontakt=${p.id}`}><${Icon} n="plus" />${tr('Deal anlegen')}</a>`}
         ${!gesperrt && ['beantwortet', 'firma'].includes(kk.status) && html`<button class=${'btn xs' + (klingtNachAbmeldung ? '' : ' ghost')}
-          onClick=${() => actions.sperren(kk.email, 'abmeldung').catch(() => {})}>${klingtNachAbmeldung ? 'Klingt nach Abmeldung, sperren' : 'Auf die Sperrliste'}</button>`}
+          onClick=${() => actions.sperren(kk.email, 'abmeldung').catch(() => {})}>${klingtNachAbmeldung ? tr('Klingt nach Abmeldung, sperren') : tr('Auf die Sperrliste')}</button>`}
       </div>
     </div>`}
   </div>`;
@@ -5954,9 +5972,9 @@ function KontakteHinzuSheet({ k, st, stand, onClose }) {
     && matches(q, p.name, idx.org.get(p.org_id)?.name || '', p.emails)).sort(byName), [persons, q, label, idx]);
   const zustand = (p) => {
     const mail = p.emails[0].toLowerCase();
-    if (inDieser.has(mail)) return 'schon in dieser Kampagne';
-    if (idx.sperrOf(mail)) return 'auf der Sperrliste';
-    if (woanders.has(mail)) return `läuft schon in „${woanders.get(mail)}“`;
+    if (inDieser.has(mail)) return tr('schon in dieser Kampagne');
+    if (idx.sperrOf(mail)) return tr('auf der Sperrliste');
+    if (woanders.has(mail)) return tr('läuft schon in „{0}“', { 0: woanders.get(mail) });
     return '';
   };
   const waehlbar = kandidaten.filter((p) => !zustand(p));
@@ -5968,22 +5986,22 @@ function KontakteHinzuSheet({ k, st, stand, onClose }) {
     setBusy(true);
     try {
       await actions.kkNeu(rows);
-      actions.notify(`${rows.length} ${rows.length === 1 ? 'Kontakt' : 'Kontakte'} in „${k.name}“ aufgenommen.`);
+      actions.notify(tr('{0} in „{name}“ aufgenommen.', { 0: rows.length === 1 ? tr('1 Kontakt') : tr('{n} Kontakte', { n: rows.length }), name: k.name }));
       onClose();
     } catch { setBusy(false); }
   }
-  return html`<${Sheet} title="Kontakte hinzufügen" onClose=${onClose}
+  return html`<${Sheet} title=${tr('Kontakte hinzufügen')} onClose=${onClose}
       action=${html`<button type="button" class="btn primary sm" disabled=${!wahl.size || busy} onClick=${hinzufuegen}>
-        ${busy ? 'Speichert …' : wahl.size ? `${wahl.size} hinzufügen` : 'Hinzufügen'}</button>`}>
-    <p class="muted small">Es zählt die erste Mailadresse am Kontakt. Sammeladressen wie info@ gehen auch, dann ohne Vorname.</p>
+        ${busy ? tr('Speichert …') : wahl.size ? tr('{size} hinzufügen', { size: wahl.size }) : tr('Hinzufügen')}</button>`}>
+    <p class="muted small">${tr('Es zählt die erste Mailadresse am Kontakt. Sammeladressen wie info@ gehen auch, dann ohne Vorname.')}</p>
     <div class="toolbar wrap">
-      <${SearchBox} value=${q} onInput=${setQ} placeholder="Name, Firma oder Adresse" />
+      <${SearchBox} value=${q} onInput=${setQ} placeholder=${tr('Name, Firma oder Adresse')} />
     </div>
     ${labels.length > 0 && html`<${LabelFilter} labels=${labels} value=${label} onChange=${setLabel} suggestN=${0} />`}
     <div class="form-actions">
       <button type="button" class="btn sm" disabled=${!waehlbar.length}
-        onClick=${() => setWahl(new Set([...wahl, ...waehlbar.map((p) => p.id)]))}>Alle ${waehlbar.length} auswählen</button>
-      ${wahl.size > 0 && html`<button type="button" class="btn sm ghost" onClick=${() => setWahl(new Set())}>Auswahl leeren</button>`}
+        onClick=${() => setWahl(new Set([...wahl, ...waehlbar.map((p) => p.id)]))}>${tr('Alle {n} auswählen', { n: waehlbar.length })}</button>
+      ${wahl.size > 0 && html`<button type="button" class="btn sm ghost" onClick=${() => setWahl(new Set())}>${tr('Auswahl leeren')}</button>`}
     </div>
     <div class="kk-auswahl">
       ${kandidaten.slice(0, 300).map((p) => {
@@ -5994,8 +6012,8 @@ function KontakteHinzuSheet({ k, st, stand, onClose }) {
             ${z && html`<span class="muted small">${z}</span>`}</span>
         </label>`;
       })}
-      ${kandidaten.length > 300 && html`<p class="muted small">Die ersten 300 von ${kandidaten.length}. Grenze die Liste mit Suche oder Label ein.</p>`}
-      ${kandidaten.length === 0 && html`<p class="muted small">Keine Kontakte mit Mailadresse gefunden.</p>`}
+      ${kandidaten.length > 300 && html`<p class="muted small">${tr('Die ersten 300 von')} ${kandidaten.length}${tr('. Grenze die Liste mit Suche oder Label ein.')}</p>`}
+      ${kandidaten.length === 0 && html`<p class="muted small">${tr('Keine Kontakte mit Mailadresse gefunden.')}</p>`}
     </div>
   <//>`;
 }
@@ -6019,14 +6037,14 @@ function KampagneMailSheet({ k, st, onClose }) {
 
   async function senden() {
     if (!kk || !mail || busy) return;
-    if (!text.trim()) { actions.fail(new Error('Der Text ist leer.')); return; }
-    if (KK_ECKIG.test(text) && !confirm('Im Text stehen noch Angaben in eckigen Klammern. Trotzdem senden?')) return;
+    if (!text.trim()) { actions.fail(new Error(tr('Der Text ist leer.'))); return; }
+    if (KK_ECKIG.test(text) && !confirm(tr('Im Text stehen noch Angaben in eckigen Klammern. Trotzdem senden?'))) return;
     setBusy(true);
     try {
       const frisch = await db.get('kampagne_kontakte', kk.id);
       if (!KK_OFFEN.includes(frisch.status) || frisch.schritt !== kk.schritt) {
         actions.kkSetzen(frisch);
-        actions.notify(`${name}: ${KK_STATUS[frisch.status]?.[0] || frisch.status}. Diese Mail ging nicht raus.`);
+        actions.notify(tr('{name}: {1}. Diese Mail ging nicht raus.', { name, 1: KK_STATUS[frisch.status]?.[0] || frisch.status }));
         weiter();
         return;
       }
@@ -6041,20 +6059,20 @@ function KampagneMailSheet({ k, st, onClose }) {
     } catch (e) { actions.fail(e); } finally { setBusy(false); }
   }
 
-  return html`<${Sheet} title=${fertig ? 'Fertig für heute' : `Mail ${pos + 1} von ${reihe.length}`} onClose=${onClose}
+  return html`<${Sheet} title=${fertig ? tr('Fertig für heute') : tr('Mail {0} von {n}', { 0: pos + 1, n: reihe.length })} onClose=${onClose}
       action=${!fertig && html`<button type="button" class="btn primary sm" disabled=${busy || !mail} onClick=${senden}>
-        <${Icon} n="send" />${busy ? 'Sendet …' : 'Senden'}</button>`}>
-    ${fertig ? html`<p>${gesendet} ${gesendet === 1 ? 'Mail' : 'Mails'} gesendet. Sie stehen gleich im Postfach und bei den Kontakten.</p>
-        <button class="btn" onClick=${onClose}>Schließen</button>`
-    : !kk || !mail ? html`<p class="muted">Diese Mail lässt sich nicht vorbereiten.</p><button class="btn" onClick=${weiter}>Weiter</button>`
+        <${Icon} n="send" />${busy ? tr('Sendet …') : tr('Senden')}</button>`}>
+    ${fertig ? html`<p>${gesendet === 1 ? tr('1 Mail') : tr('{gesendet} Mails', { gesendet })} ${tr('gesendet. Sie stehen gleich im Postfach und bei den Kontakten.')}</p>
+        <button class="btn" onClick=${onClose}>${tr('Schließen')}</button>`
+    : !kk || !mail ? html`<p class="muted">${tr('Diese Mail lässt sich nicht vorbereiten.')}</p><button class="btn" onClick=${weiter}>${tr('Weiter')}</button>`
     : html`<form class="form" onSubmit=${(e) => e.preventDefault()}>
-      <p class="muted small">${`${mail.schritt.nr === 1 ? 'Erste Mail' : `Folge-Mail ${mail.schritt.nr - 1}, als Antwort im selben Verlauf,`} von ${k.absender} an `}<b>${name}</b>${name !== kk.email ? ` <${kk.email}>` : ''}${idx.org.get(kk.org_id) ? `, ${idx.org.get(kk.org_id).name}` : ''}</p>
+      <p class="muted small">${tr('{0} von {absender} an ', { 0: mail.schritt.nr === 1 ? tr('Erste Mail') : tr('Folge-Mail {0}, als Antwort im selben Verlauf,', { 0: mail.schritt.nr - 1 }), absender: k.absender })}<b>${name}</b>${name !== kk.email ? ` <${kk.email}>` : ''}${idx.org.get(kk.org_id) ? `, ${idx.org.get(kk.org_id).name}` : ''}</p>
       ${mail.hinweise.map((h) => html`<p class="warnung" key=${h}>${h}</p>`)}
-      <label class="field"><span>Betreff</span><input value=${betreff} maxlength="500" onInput=${(e) => setBetreff(e.target.value)} /></label>
-      <label class="field"><span>Text</span><textarea rows="14" value=${text} onInput=${(e) => setText(e.target.value)}></textarea></label>
-      <p class="muted small">Ohne Öffnen- und Klick-Verfolgung und ohne Gmail-Signatur. Änderungen hier gelten nur für diese eine Mail.</p>
+      <label class="field"><span>${tr('Betreff')}</span><input value=${betreff} maxlength="500" onInput=${(e) => setBetreff(e.target.value)} /></label>
+      <label class="field"><span>${tr('Text')}</span><textarea rows="14" value=${text} onInput=${(e) => setText(e.target.value)}></textarea></label>
+      <p class="muted small">${tr('Ohne Öffnen- und Klick-Verfolgung und ohne Gmail-Signatur. Änderungen hier gelten nur für diese eine Mail.')}</p>
       <div class="form-actions">
-        <button type="button" class="btn sm ghost" disabled=${busy} onClick=${weiter}>Überspringen</button>
+        <button type="button" class="btn sm ghost" disabled=${busy} onClick=${weiter}>${tr('Überspringen')}</button>
       </div>
     </form>`}
   <//>`;
@@ -6078,20 +6096,20 @@ function PersonsList() {
     .sort(sort === 'az' ? byName : byUpdatedDesc), [persons, q, label, sort, idx]);
 
   return html`<div class="page">
-    <${PageHead} title="Kontakte" count=${list.length}
-      action=${html`<a class="btn" href="#/kontakte/visitenkarte"><${Icon} n="camera" />Visitenkarte</a>
-        ${!isMobile && html`<a class="btn primary" href="#/kontakte/neu"><${Icon} n="plus" />Kontakt</a>`}`} />
+    <${PageHead} title=${tr('Kontakte')} count=${list.length}
+      action=${html`<a class="btn" href="#/kontakte/visitenkarte"><${Icon} n="camera" />${tr('Visitenkarte')}</a>
+        ${!isMobile && html`<a class="btn primary" href="#/kontakte/neu"><${Icon} n="plus" />${tr('Kontakt')}</a>`}`} />
     <div class="toolbar">
-      <${SearchBox} value=${q} onInput=${setQ} placeholder="Name, Firma, E-Mail, Telefon" />
+      <${SearchBox} value=${q} onInput=${setQ} placeholder=${tr('Name, Firma, E-Mail, Telefon')} />
       <${SortToggle} value=${sort} onChange=${setSort} />
     </div>
     ${labels.length > 0 && html`<${LabelFilter} labels=${labels} value=${label} onChange=${setLabel} suggestN=${suggestN} />`}
     <div class="list">
       ${list.slice(0, limit).map((p) => html`<${PersonRow} key=${p.id} person=${p} />`)}
-      ${list.length > limit && html`<button class="btn ghost full" onClick=${() => setLimit(limit + 200)}>Weitere anzeigen</button>`}
-      ${list.length === 0 && html`<p class="muted pad">Keine Kontakte gefunden.</p>`}
+      ${list.length > limit && html`<button class="btn ghost full" onClick=${() => setLimit(limit + 200)}>${tr('Weitere anzeigen')}</button>`}
+      ${list.length === 0 && html`<p class="muted pad">${tr('Keine Kontakte gefunden.')}</p>`}
     </div>
-    ${isMobile && html`<${Fab} href="#/kontakte/neu" label="Neuer Kontakt" />`}
+    ${isMobile && html`<${Fab} href="#/kontakte/neu" label=${tr('Neuer Kontakt')} />`}
   </div>`;
 }
 
@@ -6105,13 +6123,13 @@ function PersonRow({ person }) {
     <${Avatar} name=${person.name} />
     <div class="row-main"><div class="row-title">${person.name}</div>${sub && html`<div class="row-sub">${sub}</div>`}</div>
     ${chips.length > 0 && html`<div class="row-labels">${chips.map(([l, s]) => html`<span class=${'chip' + (s ? ' dashed' : '')}
-      key=${l} title=${s ? 'Vorschlag, noch nicht übernommen' : null}>${l}${s ? '?' : ''}</span>`)}</div>`}
+      key=${l} title=${s ? tr('Vorschlag, noch nicht übernommen') : null}>${l}${s ? '?' : ''}</span>`)}</div>`}
   </a><${RowCall} phone=${person.phones[0]} name=${person.name} /></div>`;
 }
 
 function PersonPage({ person: p }) {
   const { idx, cards, actions, aktivitaeten } = useApp();
-  if (!p) return html`<${NotFound} what="Kontakt" href="#/kontakte" />`;
+  if (!p) return html`<${NotFound} what=${tr('Kontakt')} href="#/kontakte" />`;
   const org = idx.org.get(p.org_id);
   const pcards = cards.filter((c) => c.person_id === p.id);
   // Ankaufsprofil gibt es seit 08.11.2026 nicht mehr als Feld, die Angaben stehen als Notiz am Kontakt (31_ankaufsprofil_als_notiz.sql)
@@ -6120,7 +6138,7 @@ function PersonPage({ person: p }) {
   const takeLabel = (l) => actions.save('persons', { id: p.id, labels: [...p.labels, l], label_vorschlag: sug.filter((x) => x !== l) }).catch(() => {});
   const dropSuggestion = () => actions.save('persons', { id: p.id, label_vorschlag: [] }).catch(() => {});
   return html`<div class="page detail">
-    <a class="back" href="#/kontakte"><${Icon} n="back" />Kontakte</a>
+    <a class="back" href="#/kontakte"><${Icon} n="back" />${tr('Kontakte')}</a>
     <div class="detail-head">
       <${Avatar} name=${p.name} size="lg" />
       <div class="detail-title">
@@ -6130,17 +6148,17 @@ function PersonPage({ person: p }) {
           onChange=${(labels) => actions.save('persons', { id: p.id, labels }).catch(() => {})} />`
     : p.labels.length > 0 && html`<div class="chips">${p.labels.map((l) => html`<span class="chip" key=${l}>${l}</span>`)}</div>`}
         ${sug.length > 0 && html`<div class="chips suggest">
-          <span class="suggest-hint">Vorschlag</span>
-          ${sug.map((l) => html`<button key=${l} class="chip toggle dashed" title="Label übernehmen" onClick=${() => takeLabel(l)}><${Icon} n="plus" />${l}</button>`)}
-          <button class="chip-x" title="Vorschlag verwerfen" aria-label="Vorschlag verwerfen" onClick=${dropSuggestion}>×</button>
+          <span class="suggest-hint">${tr('Vorschlag')}</span>
+          ${sug.map((l) => html`<button key=${l} class="chip toggle dashed" title=${tr('Label übernehmen')} onClick=${() => takeLabel(l)}><${Icon} n="plus" />${l}</button>`)}
+          <button class="chip-x" title=${tr('Vorschlag verwerfen')} aria-label=${tr('Vorschlag verwerfen')} onClick=${dropSuggestion}>×</button>
         </div>`}
       </div>
       <${ClaudeButton} prompt=${claudeAsk.person(p)} cls="btn" />
-      <a class="btn" href=${`#/kontakt/${p.id}/bearbeiten`}>Bearbeiten</a>
+      <a class="btn" href=${`#/kontakt/${p.id}/bearbeiten`}>${tr('Bearbeiten')}</a>
     </div>
     <${ContactActions} phones=${p.phones} emails=${p.emails} />
     ${p.emails.length > 0 && html`<div class="contact-actions">
-      <a class="btn" href=${`#/termin/neu?gast=${p.id}`}><${Icon} n="calendar" />Termin einladen</a>
+      <a class="btn" href=${`#/termin/neu?gast=${p.id}`}><${Icon} n="calendar" />${tr('Termin einladen')}</a>
     </div>`}
     <div class="detail-grid">
       <div class="detail-side">
@@ -6149,7 +6167,7 @@ function PersonPage({ person: p }) {
         <${CardsPanel} cards=${pcards} newHref=${`#/karte/neu?kontakt=${p.id}`} />
         <${EventsPanel} personIds=${[p.id]} />
         <${MeetingsPanel} ids=${idx.meetingsOf.get(p.id) || []} />
-        <p class="meta">Angelegt ${fullDate(p.created_at)}</p>
+        <p class="meta">${tr('Angelegt')} ${fullDate(p.created_at)}</p>
       </div>
       <div class="detail-main">
         <${NotesPanel} filter=${{ person_id: p.id }} defaults=${{ person_id: p.id, org_id: p.org_id }} />
@@ -6182,7 +6200,7 @@ function loadTesseract() {
     const s = document.createElement('script');
     s.src = TESSERACT_URL;
     s.onload = () => ok(window.Tesseract);
-    s.onerror = () => { tesseractLoad = null; bad(new Error('Die Texterkennung ließ sich nicht laden. Ist das Gerät online?')); };
+    s.onerror = () => { tesseractLoad = null; bad(new Error(tr('Die Texterkennung ließ sich nicht laden. Ist das Gerät online?'))); };
     document.head.appendChild(s);
   });
   return tesseractLoad;
@@ -6198,7 +6216,7 @@ async function cardImage(file) {
     const img = new Image();
     await new Promise((ok, bad) => {
       img.onload = ok;
-      img.onerror = () => bad(new Error('Das Foto ließ sich nicht öffnen.'));
+      img.onerror = () => bad(new Error(tr('Das Foto ließ sich nicht öffnen.')));
       img.src = url;
     });
     const w = img.naturalWidth;
@@ -6314,12 +6332,12 @@ function CardScanSheet() {
     setStep('liest');
     let worker = null;
     try {
-      setStatus('Bereitet das Foto vor …');
+      setStatus(tr('Bereitet das Foto vor …'));
       const canvas = await cardImage(file);
-      setStatus('Lädt die Texterkennung, beim ersten Mal etwa 10 MB …');
+      setStatus(tr('Lädt die Texterkennung, beim ersten Mal etwa 10 MB …'));
       const T = await loadTesseract();
       worker = await T.createWorker(['deu', 'eng'], 1, {
-        logger: (m) => { if (m.status === 'recognizing text') setStatus(`Liest die Karte … ${Math.round(m.progress * 100)}%`); },
+        logger: (m) => { if (m.status === 'recognizing text') setStatus(tr('Liest die Karte … {0}%', { 0: Math.round(m.progress * 100) })); },
       });
       const { data } = await worker.recognize(canvas);
       setF({ ...parseCard(data.text), unsicher: data.confidence < 70 });
@@ -6362,60 +6380,57 @@ function CardScanSheet() {
         p = await actions.save('persons', { name: f.name.trim(), emails: email ? [email] : [], phones, org_id: orgId, labels: ['Aus Visitenkarte'] });
       }
       // Position und Adresse (wenn die Firma schon da war) als Notiz, damit nichts verloren geht
-      const extra = [f.position.trim() && `Position: ${f.position.trim()}`, org && f.address.trim() && `Adresse: ${f.address.trim()}`,
-        !f.company.trim() && f.website.trim() && `Website: ${f.website.trim()}`].filter(Boolean);
+      const extra = [f.position.trim() && tr('Position: {0}', { 0: f.position.trim() }), org && f.address.trim() && tr('Adresse: {0}', { 0: f.address.trim() }),
+        !f.company.trim() && f.website.trim() && tr('Website: {0}', { 0: f.website.trim() })].filter(Boolean);
       if (extra.length) {
         await db.insert('notes', { person_id: p.id, org_id: p.org_id ?? orgId,
-          content: textToHtml(`Von der Visitenkarte (${new Date().toLocaleDateString('de-DE')}):\n${extra.join('\n')}`), source: 'manual', private: false });
+          content: textToHtml(tr('Von der Visitenkarte ({0}):\n{1}', { 0: new Date().toLocaleDateString(locale()), 1: extra.join('\n') })), source: 'manual', private: false });
       }
-      actions.notify(merge && dupe ? `${dupe.name} ergänzt.` : `${p.name} angelegt.`);
+      actions.notify(merge && dupe ? tr('{name} ergänzt.', { name: dupe.name }) : `${p.name} angelegt.`);
       go(`#/kontakt/${p.id}`, true);
     } catch { /* Meldung kommt über fail */ } finally { setBusy(false); }
   }
 
   const field = (k, label, type = 'text') => html`<label class="field"><span>${label}</span>
     <input type=${type} value=${f[k]} autocomplete="off" onInput=${(e) => set(k, e.target.value)} /></label>`;
-  return html`<${Sheet} title="Visitenkarte" onClose=${close}>
+  return html`<${Sheet} title=${tr('Visitenkarte')} onClose=${close}>
     ${step === 'foto' && html`<section class="form scan">
       <label class="scan-pick">
         <input type="file" accept="image/*" capture="environment" hidden onChange=${read} />
-        <${Icon} n="camera" /><strong>Visitenkarte fotografieren</strong>
-        <span class="muted small">Nah ran, bis die Karte das Foto fast ausfüllt, gerade von oben und ohne Spiegelung</span>
+        <${Icon} n="camera" /><strong>${tr('Visitenkarte fotografieren')}</strong>
+        <span class="muted small">${tr('Nah ran, bis die Karte das Foto fast ausfüllt, gerade von oben und ohne Spiegelung')}</span>
       </label>
-      <label class="btn"><input type="file" accept="image/*" hidden onChange=${read} />Foto aus der Mediathek</label>
-      <details class="more"><summary>Oder Text einfügen</summary>
-        <p class="muted small">Am iPhone in der Kamera auf das Text-Symbol tippen, „Alles auswählen“, kopieren und hier einfügen.</p>
-        <label class="field"><textarea rows="6" value=${paste} onInput=${(e) => setPaste(e.target.value)} placeholder="Text der Visitenkarte"></textarea></label>
-        <button type="button" class="btn" disabled=${!paste.trim()} onClick=${fromText}>Felder erkennen</button>
+      <label class="btn"><input type="file" accept="image/*" hidden onChange=${read} />${tr('Foto aus der Mediathek')}</label>
+      <details class="more"><summary>${tr('Oder Text einfügen')}</summary>
+        <p class="muted small">${tr('Am iPhone in der Kamera auf das Text-Symbol tippen, „Alles auswählen“, kopieren und hier einfügen.')}</p>
+        <label class="field"><textarea rows="6" value=${paste} onInput=${(e) => setPaste(e.target.value)} placeholder=${tr('Text der Visitenkarte')}></textarea></label>
+        <button type="button" class="btn" disabled=${!paste.trim()} onClick=${fromText}>${tr('Felder erkennen')}</button>
       </details>
-      <p class="muted small">Die Erkennung läuft auf diesem Gerät, das Foto wird nirgends hochgeladen.</p>
+      <p class="muted small">${tr('Die Erkennung läuft auf diesem Gerät, das Foto wird nirgends hochgeladen.')}</p>
     </section>`}
     ${step === 'liest' && html`<section class="form scan">
-      ${preview && html`<img class="scan-preview" src=${preview} alt="Visitenkarte" />`}
+      ${preview && html`<img class="scan-preview" src=${preview} alt=${tr('Visitenkarte')} />`}
       <p class="muted">${status}</p>
     </section>`}
     ${step === 'pruefen' && f && html`<form class="form scan" onSubmit=${(e) => { e.preventDefault(); save(false); }}>
-      ${preview && html`<img class="scan-preview" src=${preview} alt="Visitenkarte" />`}
-      ${f.unsicher ? html`<div class="notice">Die Erkennung war unsicher. Besser lesbar wird es, wenn die Karte das Foto fast ausfüllt,
-        gerade und ohne Spiegelung. Am iPhone liest die Kamera selbst oft besser: Text-Symbol antippen, alles kopieren und unter
-        „Neues Foto“ → „Oder Text einfügen“ einfügen.</div>`
-    : html`<p class="muted small">Bitte kurz prüfen und korrigieren, die Erkennung macht Fehler.</p>`}
-      ${field('name', 'Name')}
-      ${field('company', 'Firma')}
-      ${f.company.trim() && html`<p class="muted small scan-hint">${org ? html`Vorhandene Firma: <a href=${`#/firma/${org.id}`}>${org.name}</a>` : 'Firma wird neu angelegt.'}</p>`}
-      ${field('position', 'Position')}
-      ${field('email', 'E-Mail', 'email')}
-      <div class="field-row">${field('phone', 'Telefon', 'tel')}${field('mobile', 'Mobil', 'tel')}</div>
-      ${field('website', 'Website')}
-      ${field('address', 'Adresse')}
-      ${dupe && html`<div class="notice">Es gibt schon <a href=${`#/kontakt/${dupe.id}`}>${dupe.name}</a>${(dupe.emails || []).length ? ` (${dupe.emails[0]})` : ''}.
-        „Ergänzen“ fügt nur neue Mailadresse und Nummern hinzu.</div>`}
+      ${preview && html`<img class="scan-preview" src=${preview} alt=${tr('Visitenkarte')} />`}
+      ${f.unsicher ? html`<div class="notice">${tr('Die Erkennung war unsicher. Besser lesbar wird es, wenn die Karte das Foto fast ausfüllt, gerade und ohne Spiegelung. Am iPhone liest die Kamera selbst oft besser: Text-Symbol antippen, alles kopieren und unter „Neues Foto“ → „Oder Text einfügen“ einfügen.')}</div>`
+    : html`<p class="muted small">${tr('Bitte kurz prüfen und korrigieren, die Erkennung macht Fehler.')}</p>`}
+      ${field('name', tr('Name'))}
+      ${field('company', tr('Firma'))}
+      ${f.company.trim() && html`<p class="muted small scan-hint">${org ? html`${tr('Vorhandene Firma:')} <a href=${`#/firma/${org.id}`}>${org.name}</a>` : tr('Firma wird neu angelegt.')}</p>`}
+      ${field('position', tr('Position'))}
+      ${field('email', tr('E-Mail'), 'email')}
+      <div class="field-row">${field('phone', tr('Telefon'), 'tel')}${field('mobile', tr('Mobil'), 'tel')}</div>
+      ${field('website', tr('Website'))}
+      ${field('address', tr('Adresse'))}
+      ${dupe && html`<div class="notice">${tr('Es gibt schon')} <a href=${`#/kontakt/${dupe.id}`}>${dupe.name}</a>${(dupe.emails || []).length ? ` (${dupe.emails[0]})` : ''}${tr('. „Ergänzen“ fügt nur neue Mailadresse und Nummern hinzu.')}</div>`}
       <div class="form-actions">
-        ${dupe && html`<button type="button" class="btn primary" disabled=${busy} onClick=${() => save(true)}>${dupe.name} ergänzen</button>`}
-        <button class=${'btn' + (dupe ? '' : ' primary')} disabled=${busy || !f.name.trim()}>${dupe ? 'Trotzdem neu anlegen' : 'Kontakt anlegen'}</button>
-        <button type="button" class="btn ghost" onClick=${() => { setF(null); setStep('foto'); }}>Neues Foto</button>
+        ${dupe && html`<button type="button" class="btn primary" disabled=${busy} onClick=${() => save(true)}>${dupe.name} ${tr('ergänzen')}</button>`}
+        <button class=${'btn' + (dupe ? '' : ' primary')} disabled=${busy || !f.name.trim()}>${dupe ? tr('Trotzdem neu anlegen') : tr('Kontakt anlegen')}</button>
+        <button type="button" class="btn ghost" onClick=${() => { setF(null); setStep('foto'); }}>${tr('Neues Foto')}</button>
       </div>
-      <details class="more"><summary>Erkannter Text</summary><pre class="scan-text">${f.text}</pre></details>
+      <details class="more"><summary>${tr('Erkannter Text')}</summary><pre class="scan-text">${f.text}</pre></details>
     </form>`}
   <//>`;
 }
@@ -6453,7 +6468,7 @@ function PersonForm({ person }) {
     } catch { /* fail */ } finally { setBusy(false); }
   }
   async function del() {
-    if (!confirm(`${person.name} löschen?\nDeals bleiben erhalten. Notizen, die nur an diesem Kontakt hängen, werden mit gelöscht.`)) return;
+    if (!confirm(tr('{name} löschen?\nDeals bleiben erhalten. Notizen, die nur an diesem Kontakt hängen, werden mit gelöscht.', { name: person.name }))) return;
     try {
       await deleteLooseNotes({ person_id: person.id });
       await actions.remove('persons', person.id);
@@ -6461,20 +6476,20 @@ function PersonForm({ person }) {
     } catch (e) { actions.fail(e); }
   }
 
-  return html`<${Sheet} title=${person ? 'Kontakt bearbeiten' : 'Neuer Kontakt'} onClose=${close}>
+  return html`<${Sheet} title=${person ? tr('Kontakt bearbeiten') : tr('Neuer Kontakt')} onClose=${close}>
     <form class="form" onSubmit=${submit}>
-      <label class="field"><span>Name</span>
+      <label class="field"><span>${tr('Name')}</span>
         <input ref=${nameRef} value=${f.name} required autocomplete="off" onInput=${(e) => set('name', e.target.value)} /></label>
-      <div class="field"><span>Firma</span>
+      <div class="field"><span>${tr('Firma')}</span>
         <${Combobox} items=${organizations} value=${f.org_id} onChange=${(v) => set('org_id', v)} label=${(o) => o.name}
-          placeholder="Firma suchen oder neu anlegen" onCreate=${async (name) => (await actions.save('organizations', { name })).id} /></div>
-      <${MultiField} label="Telefon" type="tel" values=${f.phones} onChange=${(v) => set('phones', v)} />
-      <${MultiField} label="E-Mail" type="email" values=${f.emails} onChange=${(v) => set('emails', v)} />
-      <div class="field"><span>Labels</span><${LabelPicker} all=${allLabels} value=${f.labels} onChange=${(v) => set('labels', v)} /></div>
+          placeholder=${tr('Firma suchen oder neu anlegen')} onCreate=${async (name) => (await actions.save('organizations', { name })).id} /></div>
+      <${MultiField} label=${tr('Telefon')} type="tel" values=${f.phones} onChange=${(v) => set('phones', v)} />
+      <${MultiField} label=${tr('E-Mail')} type="email" values=${f.emails} onChange=${(v) => set('emails', v)} />
+      <div class="field"><span>${tr('Labels')}</span><${LabelPicker} all=${allLabels} value=${f.labels} onChange=${(v) => set('labels', v)} /></div>
       <div class="form-actions">
-        <button class="btn primary" disabled=${busy || !f.name.trim()}>${person ? 'Speichern' : 'Anlegen'}</button>
-        <button type="button" class="btn ghost" onClick=${close}>Abbrechen</button>
-        ${person && idx.ownsRow(person) && html`<span class="spacer"></span><button type="button" class="btn ghost danger" onClick=${del}>Löschen</button>`}
+        <button class="btn primary" disabled=${busy || !f.name.trim()}>${person ? tr('Speichern') : tr('Anlegen')}</button>
+        <button type="button" class="btn ghost" onClick=${close}>${tr('Abbrechen')}</button>
+        ${person && idx.ownsRow(person) && html`<span class="spacer"></span><button type="button" class="btn ghost danger" onClick=${del}>${tr('Löschen')}</button>`}
       </div>
     </form>
   <//>`;
@@ -6500,37 +6515,37 @@ function OrgsList() {
     .sort(sort === 'az' ? byName : byUpdatedDesc), [organizations, q, label, sort]);
 
   return html`<div class="page">
-    <${PageHead} title="Firmen" count=${list.length}
-      action=${!isMobile && html`<a class="btn primary" href="#/firmen/neu"><${Icon} n="plus" />Firma</a>`} />
+    <${PageHead} title=${tr('Firmen')} count=${list.length}
+      action=${!isMobile && html`<a class="btn primary" href="#/firmen/neu"><${Icon} n="plus" />${tr('Firma')}</a>`} />
     <div class="toolbar">
-      <${SearchBox} value=${q} onInput=${setQ} placeholder="Name, Website, Ort" />
+      <${SearchBox} value=${q} onInput=${setQ} placeholder=${tr('Name, Website, Ort')} />
       <${SortToggle} value=${sort} onChange=${setSort} />
     </div>
     ${labels.length > 0 && html`<${LabelFilter} labels=${labels} value=${label} onChange=${setLabel} />`}
     <div class="list">
       ${list.slice(0, limit).map((o) => {
     const n = people.get(o.id) || 0;
-    const sub = [n ? `${n} Kontakt${n === 1 ? '' : 'e'}` : '', o.address].filter(Boolean).join(' · ');
+    const sub = [n ? (n === 1 ? tr('1 Kontakt') : tr('{n} Kontakte', { n })) : '', o.address].filter(Boolean).join(' · ');
     return html`<a key=${o.id} class="row" href=${`#/firma/${o.id}`}>
           <${Avatar} name=${o.name} square />
           <div class="row-main"><div class="row-title">${o.name}</div>${sub && html`<div class="row-sub">${sub}</div>`}</div>
           ${o.labels.length > 0 && html`<div class="row-labels">${o.labels.slice(0, 2).map((l) => html`<span class="chip" key=${l}>${l}</span>`)}</div>`}
         </a>`;
   })}
-      ${list.length > limit && html`<button class="btn ghost full" onClick=${() => setLimit(limit + 200)}>Weitere anzeigen</button>`}
-      ${list.length === 0 && html`<p class="muted pad">Keine Firmen gefunden.</p>`}
+      ${list.length > limit && html`<button class="btn ghost full" onClick=${() => setLimit(limit + 200)}>${tr('Weitere anzeigen')}</button>`}
+      ${list.length === 0 && html`<p class="muted pad">${tr('Keine Firmen gefunden.')}</p>`}
     </div>
-    ${isMobile && html`<${Fab} href="#/firmen/neu" label="Neue Firma" />`}
+    ${isMobile && html`<${Fab} href="#/firmen/neu" label=${tr('Neue Firma')} />`}
   </div>`;
 }
 
 function OrgPage({ org: o }) {
   const { persons, cards, idx, actions, aktivitaeten } = useApp();
-  if (!o) return html`<${NotFound} what="Firma" href="#/firmen" />`;
+  if (!o) return html`<${NotFound} what=${tr('Firma')} href="#/firmen" />`;
   const people = persons.filter((p) => p.org_id === o.id).sort(byName);
   const ocards = cards.filter((c) => c.org_id === o.id);
   return html`<div class="page detail">
-    <a class="back" href="#/firmen"><${Icon} n="back" />Firmen</a>
+    <a class="back" href="#/firmen"><${Icon} n="back" />${tr('Firmen')}</a>
     <div class="detail-head">
       <${Avatar} name=${o.name} size="lg" square />
       <div class="detail-title">
@@ -6541,22 +6556,22 @@ function OrgPage({ org: o }) {
     : o.labels.length > 0 && html`<div class="chips">${o.labels.map((l) => html`<span class="chip" key=${l}>${l}</span>`)}</div>`}
       </div>
       <${ClaudeButton} prompt=${claudeAsk.org(o)} cls="btn" />
-      <a class="btn" href=${`#/firma/${o.id}/bearbeiten`}>Bearbeiten</a>
+      <a class="btn" href=${`#/firma/${o.id}/bearbeiten`}>${tr('Bearbeiten')}</a>
     </div>
     <div class="contact-actions">
       ${o.website && html`<a class="btn" href=${safeUrl(o.website)} target="_blank" rel="noopener"><${Icon} n="link" />${o.website.replace(/^https?:\/\//, '').replace(/\/$/, '')}</a>`}
-      ${o.drive_url && html`<a class="btn" href=${safeUrl(o.drive_url)} target="_blank" rel="noopener"><${Icon} n="link" />Google Drive</a>`}
+      ${o.drive_url && html`<a class="btn" href=${safeUrl(o.drive_url)} target="_blank" rel="noopener"><${Icon} n="link" />${tr('Google Drive')}</a>`}
     </div>
     <div class="detail-grid">
       <div class="detail-side">
         <section class="panel">
-          <h3>Kontakte <span class="count">${people.length}</span>
-            <a class="icon-btn" href="#/kontakte/neu" title="Kontakt anlegen" aria-label="Kontakt anlegen"><${Icon} n="plus" /></a></h3>
+          <h3>${tr('Kontakte')} <span class="count">${people.length}</span>
+            <a class="icon-btn" href="#/kontakte/neu" title=${tr('Kontakt anlegen')} aria-label=${tr('Kontakt anlegen')}><${Icon} n="plus" /></a></h3>
           ${people.map((p) => html`<div key=${p.id} class="row-wrap compact"><a class="row compact" href=${`#/kontakt/${p.id}`}>
             <${Avatar} name=${p.name} /><div class="row-main"><div class="row-title">${p.name}</div>
             ${(p.phones[0] || p.emails[0]) && html`<div class="row-sub">${p.phones[0] || p.emails[0]}</div>`}</div></a>
             <${RowCall} phone=${p.phones[0]} name=${p.name} /></div>`)}
-          ${people.length === 0 && html`<p class="muted small">Keine Kontakte.</p>`}
+          ${people.length === 0 && html`<p class="muted small">${tr('Keine Kontakte.')}</p>`}
         </section>
         <${AktivitaetenPanel} mitDeal neu=${{ org_id: o.id }}
           list=${aktivitaeten.filter((a) => a.org_id === o.id || (a.card_id && idx.card.get(a.card_id)?.org_id === o.id)
@@ -6606,7 +6621,7 @@ function OrgForm({ org }) {
     } catch { /* fail */ } finally { setBusy(false); }
   }
   async function del() {
-    if (!confirm(`${org.name} löschen?\nKontakte und Deals bleiben erhalten. Notizen, die nur an der Firma hängen, werden mit gelöscht.`)) return;
+    if (!confirm(tr('{name} löschen?\nKontakte und Deals bleiben erhalten. Notizen, die nur an der Firma hängen, werden mit gelöscht.', { name: org.name }))) return;
     try {
       await deleteLooseNotes({ org_id: org.id });
       await actions.remove('organizations', org.id);
@@ -6614,21 +6629,21 @@ function OrgForm({ org }) {
     } catch (e) { actions.fail(e); }
   }
 
-  return html`<${Sheet} title=${org ? 'Firma bearbeiten' : 'Neue Firma'} onClose=${close}>
+  return html`<${Sheet} title=${org ? tr('Firma bearbeiten') : tr('Neue Firma')} onClose=${close}>
     <form class="form" onSubmit=${submit}>
-      <label class="field"><span>Name</span>
+      <label class="field"><span>${tr('Name')}</span>
         <input ref=${nameRef} value=${f.name} required autocomplete="off" onInput=${(e) => set('name', e.target.value)} /></label>
-      <label class="field"><span>Website</span>
+      <label class="field"><span>${tr('Website')}</span>
         <input type="url" value=${f.website} placeholder="https://" onInput=${(e) => set('website', e.target.value)} /></label>
-      <label class="field"><span>Adresse</span>
+      <label class="field"><span>${tr('Adresse')}</span>
         <input value=${f.address} onInput=${(e) => set('address', e.target.value)} /></label>
-      <label class="field"><span>Google-Drive-Ordner</span>
+      <label class="field"><span>${tr('Google-Drive-Ordner')}</span>
         <input type="url" value=${f.drive_url} placeholder="https://drive.google.com/…" onInput=${(e) => set('drive_url', e.target.value)} /></label>
-      <div class="field"><span>Labels</span><${LabelPicker} all=${allLabels} value=${f.labels} onChange=${(v) => set('labels', v)} /></div>
+      <div class="field"><span>${tr('Labels')}</span><${LabelPicker} all=${allLabels} value=${f.labels} onChange=${(v) => set('labels', v)} /></div>
       <div class="form-actions">
-        <button class="btn primary" disabled=${busy || !f.name.trim()}>${org ? 'Speichern' : 'Anlegen'}</button>
-        <button type="button" class="btn ghost" onClick=${close}>Abbrechen</button>
-        ${org && idx.ownsRow(org) && html`<span class="spacer"></span><button type="button" class="btn ghost danger" onClick=${del}>Löschen</button>`}
+        <button class="btn primary" disabled=${busy || !f.name.trim()}>${org ? tr('Speichern') : tr('Anlegen')}</button>
+        <button type="button" class="btn ghost" onClick=${close}>${tr('Abbrechen')}</button>
+        ${org && idx.ownsRow(org) && html`<span class="spacer"></span><button type="button" class="btn ghost danger" onClick=${del}>${tr('Löschen')}</button>`}
       </div>
     </form>
   <//>`;

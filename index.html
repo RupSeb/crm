@@ -15,10 +15,11 @@
   <link rel="apple-touch-icon" href="icons/crm-apple-180.png">
   <link rel="stylesheet" href="styles.css">
   <script>
-    // Gewähltes Farbschema vor dem ersten Zeichnen setzen, damit nichts aufblitzt
+    // Gewähltes Farbschema und Sprache vor dem ersten Zeichnen setzen, damit nichts aufblitzt
     try {
       var t = localStorage.getItem('crm-theme');
       if (t) document.documentElement.dataset.theme = t;
+      if (localStorage.getItem('crm-sprache') === 'en') document.documentElement.lang = 'en';
     } catch (e) {}
   </script>
   <title>CRM</title>
