@@ -1301,6 +1301,55 @@ function ClaudeSheet({ query }) {
   <//>`;
 }
 
+// App installieren (v79, wie im beQ-CRM). Chrome und Edge melden mit „beforeinstallprompt“, dass sich das CRM
+// installieren lässt. Das Ereignis wird hier festgehalten, der Knopf in den Einstellungen zeigt dann die Abfrage des
+// Browsers. Am iPhone geht Installieren nur über „Teilen“ und „Zum Home-Bildschirm“, dafür steht eine Anleitung da.
+let installEreignis = null;
+const installHoerer = new Set();
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEreignis = e; installHoerer.forEach((f) => f()); });
+addEventListener('appinstalled', () => { installEreignis = null; installHoerer.forEach((f) => f()); });
+const istIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const alsApp = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+function installAnleitung() {
+  const u = navigator.userAgent;
+  if (istIos()) {
+    if (/CriOS/.test(u)) return 'In Chrome rechts in der Adresszeile auf das Teilen-Symbol (Quadrat mit Pfeil) tippen, dann auf „Zum Home-Bildschirm“ und „Hinzufügen“.';
+    if (/EdgiOS/.test(u)) return 'In Edge unten auf das Menü tippen, dann auf „Teilen“ und „Zum Home-Bildschirm“.';
+    if (/FxiOS/.test(u)) return 'In Firefox unten auf das Menü tippen, dann auf „Teilen“ und „Zum Home-Bildschirm“.';
+    return 'In Safari unten auf „Teilen“ (Quadrat mit Pfeil) tippen, dann auf „Zum Home-Bildschirm“ und „Hinzufügen“.';
+  }
+  if (/Android/.test(u)) return 'In Chrome oben rechts auf das Menü (drei Punkte) tippen, dann auf „App installieren“ oder „Zum Startbildschirm hinzufügen“.';
+  return 'In Chrome oder Edge rechts in der Adresszeile auf das Symbol „App installieren“ klicken.';
+}
+
+function InstallSettings() {
+  const { actions } = useApp();
+  const [, neuZeichnen] = useState(0);
+  useEffect(() => {
+    const f = () => neuZeichnen((n) => n + 1);
+    installHoerer.add(f);
+    return () => installHoerer.delete(f);
+  }, []);
+  if (alsApp()) return null;
+  async function installieren() {
+    const e = installEreignis;
+    if (!e) return;
+    installEreignis = null;
+    neuZeichnen((n) => n + 1);
+    try {
+      await e.prompt();
+      if ((await e.userChoice)?.outcome === 'accepted') actions.notify('Das CRM wird als App installiert.');
+    } catch { /* abgebrochen */ }
+  }
+  return html`<div class="field"><span>App</span>
+    <p class="small">${istIos()
+    ? 'Als App auf dem Home-Bildschirm öffnet sich das CRM ohne Adressleiste. Erinnerungen kommen am iPhone nur in der App an.'
+    : 'Als App öffnet sich das CRM in einem eigenen Fenster ohne Adressleiste.'}</p>
+    ${installEreignis ? html`<div class="form-actions"><button type="button" class="btn primary" onClick=${installieren}><${Icon} n="home" />App installieren</button></div>`
+    : html`<p class="muted small">${installAnleitung()}</p>`}
+  </div>`;
+}
+
 // Erinnerungen per Push-Mitteilung (21_wiedervorlagen.sql, Funktion „erinnerung“), je Gerät einzuschalten.
 // Am iPhone nur, wenn das CRM als App auf dem Home-Bildschirm liegt.
 const PUSH_OK = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
@@ -1360,7 +1409,7 @@ function PushSettings() {
   }
   return html`<div class="field"><span>Erinnerungen</span>
     ${state === 'nicht' ? html`<p class="small">${DEMO ? 'Im Demo-Modus gibt es keine Mitteilungen.' : ios
-      ? 'Am iPhone gehen Mitteilungen nur, wenn das CRM als App auf dem Home-Bildschirm liegt: in Safari Teilen → „Zum Home-Bildschirm“, das CRM von dort öffnen und hier einschalten.'
+      ? `Am iPhone kommen Mitteilungen nur an, wenn das CRM als App auf dem Home-Bildschirm liegt. ${installAnleitung()} Danach das CRM von dort öffnen und hier einschalten.`
       : 'Dieser Browser kann keine Mitteilungen empfangen.'}</p>`
     : state === 'blockiert' ? html`<p class="small">Mitteilungen sind für das CRM blockiert. In den Einstellungen des Browsers oder des iPhones für das CRM erlauben, dann hier einschalten.</p>`
       : html`<p class="small">${state === 'an' ? 'Auf diesem Gerät eingeschaltet. ' : 'Auf diesem Gerät aus. '}Mo bis Fr um 7:30 Uhr kommt eine Mitteilung, wenn Wiedervorlagen fällig sind, sonst nichts.</p>
@@ -1502,6 +1551,7 @@ function SettingsSheet({ onLogout }) {
           <button type="button" class="btn" onClick=${onLogout}>${DEMO ? 'Demo zurücksetzen' : 'Abmelden'}</button>
         </div>
       </div>
+      <${InstallSettings} />
       <${PushSettings} />
       <${GoogleAccounts} />
       ${!isGuest && html`<${KalenderSettings} />`}
@@ -2112,12 +2162,16 @@ function FollowUpTile({ open }) {
   return html`<${Tile} id="wiedervorlagen" cls=${due.length || answered.length ? 'has-due' : ''}
       title=${html`Wiedervorlagen ${head}`}>
     ${answered.length > 0 && html`<div class="todo-group"><h3 class="group-answer">Antwort da <span class="count">${answered.length}</span></h3>
+      <p class="group-hint">Hier hat der Kontakt geschrieben, seit du den Deal zuletzt geändert hast.</p>
       ${answered.map((c) => html`<${TodoRow} key=${'a' + c.id} card=${c} follow answer=${idx.answerOf.get(c.id)} />`)}</div>`}
     ${due.length > 0 && html`<div class="todo-group"><h3 class="group-late">Fällig <span class="count">${due.length}</span></h3>
+      <p class="group-hint">Wiedervorlagen, die heute oder schon früher dran waren.</p>
       ${due.map(row('f'))}</div>`}
     ${next.length > 0 && html`<div class="todo-group"><h3 class="group-normal">Nächste 7 Tage <span class="count">${next.length}</span></h3>
+      <p class="group-hint">Diese Wiedervorlagen kommen in der nächsten Woche.</p>
       ${next.map(row('n'))}</div>`}
     ${waiting.length > 0 && html`<div class="todo-group"><h3 class="group-normal">Wartet auf Antwort <span class="count">${waiting.length}</span></h3>
+      <p class="group-hint">Deals in „Feedback von Anderen“, für die in den nächsten sieben Tagen keine Wiedervorlage ansteht.</p>
       ${shownWaiting.map((c) => html`<${TodoRow} key=${'w' + c.id} card=${c} waiting />`)}
       ${waiting.length > 6 && html`<button class="btn link sm" onClick=${() => setAll(!all)}>${all ? 'Weniger anzeigen' : `Alle ${waiting.length} anzeigen`}</button>`}</div>`}
     ${!answered.length && !due.length && !next.length && !waiting.length && html`<p class="muted small">Nichts zum Nachhaken. Leg im Deal oder beim
@@ -2156,12 +2210,14 @@ function TeamTile() {
   const elsewhere = open.filter((c) => assigneesOf(c).length > 0 && !assigneesOf(c).includes(me)
     && stageKind(idx.stage.get(c.stage_id)) !== 'done').sort(byUpdatedDesc);
   return html`<${Tile} id="team" title="Team">
-    <h3 class="group-normal">Neu seit deinem letzten Blick <span class="count">${fresh.length}</span></h3>
-    ${fresh.slice(0, 8).map((c) => html`<${TodoRow} key=${'n' + c.id} card=${c} />`)}
-    ${fresh.length === 0 && html`<p class="muted small">Keine Änderungen von anderen.</p>`}
-    <h3 class="group-normal">Liegt bei anderen <span class="count">${elsewhere.length}</span></h3>
-    ${elsewhere.slice(0, 8).map((c) => html`<${TodoRow} key=${'a' + c.id} card=${c} waiting />`)}
-    ${elsewhere.length === 0 && html`<p class="muted small">Gerade liegt nichts bei anderen.</p>`}
+    <div class="todo-group"><h3 class="group-normal">Neu seit deinem letzten Blick <span class="count">${fresh.length}</span></h3>
+      <p class="group-hint">Deals, an denen jemand anderes etwas geändert hat, seit du sie zuletzt geöffnet hast.</p>
+      ${fresh.slice(0, 8).map((c) => html`<${TodoRow} key=${'n' + c.id} card=${c} />`)}
+      ${fresh.length === 0 && html`<p class="muted small">Keine Änderungen von anderen.</p>`}</div>
+    <div class="todo-group"><h3 class="group-normal">Liegt bei anderen <span class="count">${elsewhere.length}</span></h3>
+      <p class="group-hint">Offene Deals, für die nur andere zuständig sind.</p>
+      ${elsewhere.slice(0, 8).map((c) => html`<${TodoRow} key=${'a' + c.id} card=${c} waiting />`)}
+      ${elsewhere.length === 0 && html`<p class="muted small">Gerade liegt nichts bei anderen.</p>`}</div>
   <//>`;
 }
 
@@ -2246,6 +2302,8 @@ function Overview() {
 
   const tiles = {
     todo: () => html`<${Tile} id="todo" cls="tile-main" title=${html`Übersicht Deals <span class="count">${todo.length}</span>`}>
+        ${todo.length > 0 && html`<p class="group-hint tile-hint">Deals aus To-Dos und Ongoing, die dir oder niemandem zugewiesen sind.
+          Was heute dran ist, steht oben, danach geht es nach Dringlichkeit.</p>`}
         ${sections.map(([p, list]) => {
     // Hoch und Mittel immer ganz, vom Rest bis mindestens 8 Zeilen, alles Weitere nach „Alle anzeigen“.
     // Was heute fällig oder überfällig ist, steht nie hinter „Alle anzeigen“, es kommt ja nicht mehr doppelt
@@ -3405,12 +3463,9 @@ function CardSheet({ id, query }) {
   async function archive() {
     try { await actions.save('cards', { id: card.id, archived: !card.archived }); } catch { /* fail */ }
   }
-  async function del() {
-    if (!confirm('Deal mit allen Notizen löschen?')) return;
-    try { await actions.remove('cards', card.id); close(); } catch { /* fail */ }
-  }
+  // Löschen gibt es seit v79 nicht mehr (wie im beQ-CRM): Ein Deal kommt ins Archiv und lässt sich von dort zurückholen.
   // Teilen mit Gästen (z. B. Geschäftspartner): sie sehen nur diese Karte
-  // Teilen, löschen und in andere Projekte schieben darf nur, wem das Projekt des Deals gehört
+  // Teilen und in andere Projekte schieben darf nur, wem das Projekt des Deals gehört
   const ownProject = !card || idx.ownsProject(card.project_id);
   const guests = users.filter((u) => u.email !== me);
   const shares = card ? idx.sharesOf.get(card.id) || [] : [];
@@ -3560,8 +3615,7 @@ function CardSheet({ id, query }) {
       <div class="form-actions">
         <button class="btn primary" form="deal-form" disabled=${busy || !dirty || !form.title.trim()}>${isNew ? 'Anlegen' : 'Speichern'}</button>
         ${card && !isGuest && html`<span class="spacer"></span>
-          <button type="button" class="btn ghost" onClick=${archive}>${card.archived ? 'Wiederherstellen' : 'Archivieren'}</button>
-          ${ownProject && html`<button type="button" class="btn ghost danger" onClick=${del}>Löschen</button>`}`}
+          <button type="button" class="btn ghost" onClick=${archive}>${card.archived ? 'Wiederherstellen' : 'Archivieren'}</button>`}
       </div>
       ${card && html`<p class="meta">Angelegt ${fullDate(card.created_at)} · geändert ${relDate(card.updated_at)}</p>`}
       ${history.length > 0 && html`<details class="more history"><summary>Verlauf <span class="count">${history.length}</span></summary>
@@ -5035,6 +5089,33 @@ function MailboxPage() {
   </div>`;
 }
 
+// Links in Mailtexten anklickbar (v79, wie im beQ-CRM). Erkannt werden ausgeschriebene Links (https://…, www.…) und die
+// Schreibweise „Text <https://…>“ aus Gmail und anderen Mailprogrammen, dort fallen die spitzen Klammern in der Anzeige weg.
+// Sehr lange Links (Newsletter, Nachverfolgung) stehen gekürzt da, der Link selbst bleibt ganz. Nur http und https.
+const LINK_RE = /<(https?:\/\/[^\s<>"]+)>|(https?:\/\/[^\s<>"]+|www\.[^\s<>"]+)/g;
+const kurzLink = (u) => (u.length <= 70 ? u : `${u.slice(0, 69)}…`);
+function LinkText({ text }) {
+  const s = String(text || '');
+  const teile = [];
+  let bis = 0;
+  for (const m of s.matchAll(LINK_RE)) {
+    if (m.index > bis) teile.push(s.slice(bis, m.index));
+    if (m[1]) {
+      teile.push(html`<a key=${m.index} href=${m[1]} target="_blank" rel="noopener noreferrer" title=${m[1]}>${kurzLink(m[1])}</a>`);
+    } else {
+      // Satzzeichen am Ende gehören nicht zum Link
+      const rest = m[2].match(/[.,!?;:)\]]+$/);
+      const url = rest ? m[2].slice(0, -rest[0].length) : m[2];
+      const href = /^https?:/i.test(url) ? url : `https://${url}`;
+      teile.push(html`<a key=${m.index} href=${href} target="_blank" rel="noopener noreferrer" title=${href}>${kurzLink(url)}</a>`);
+      if (rest) teile.push(rest[0]);
+    }
+    bis = m.index + m[0].length;
+  }
+  if (bis < s.length) teile.push(s.slice(bis));
+  return teile;
+}
+
 // isNew: seit dem letzten Blick ins Postfach angekommen. offen: in der Ansicht „Ohne Antwort“, mit onAus fürs Ausblenden.
 function EmailItem({ mail: m, people = [], showBox = false, isNew = false, offen = null }) {
   const { actions } = useApp();
@@ -5056,7 +5137,8 @@ function EmailItem({ mail: m, people = [], showBox = false, isNew = false, offen
   const to = m.to_emails || [];
   // Wie in Gmail: links wer schreibt bzw. „An: …“, daneben Betreff und Textanfang, rechts das Datum
   const who = out ? `An: ${people[0]?.name || to[0] || ''}${to.length > 1 ? ` +${to.length - 1}` : ''}` : (m.from_name || m.from_email);
-  const snippet = m.snippet ?? String(m.body || '').replace(/\s+/g, ' ').slice(0, 180);
+  // Links in der Schreibweise „Text <https://…>“ stören in der einzeiligen Vorschau, dort fallen sie weg (v79)
+  const snippet = String(m.snippet ?? String(m.body || '').slice(0, 400)).replace(/\s*<https?:\/\/[^\s<>]*>?/g, '').replace(/\s+/g, ' ').slice(0, 180);
   const cut = body ? body.search(QUOTE_START) : -1;
   const main = body && cut > 0 ? body.slice(0, cut).trimEnd() : body;
   const quote = body && cut > 0 ? body.slice(cut) : '';
@@ -5117,9 +5199,9 @@ function EmailItem({ mail: m, people = [], showBox = false, isNew = false, offen
     ${open && html`<div class="mail-body">
       <p class="meta">${out ? `An ${to.join(', ')}` : `Von ${m.from_name ? `${m.from_name} <${m.from_email}>` : m.from_email}`} · ${fullDate(m.sent_at)} · Postfach ${m.mailbox}</p>
       ${body === null ? html`<p class="muted small">Lädt …</p>` : html`
-        <div class="mail-text">${main || '(kein Text)'}</div>
+        <div class="mail-text">${main ? html`<${LinkText} text=${main} />` : '(kein Text)'}</div>
         ${quote && html`<button class="btn link sm" onClick=${() => setShowQuote(!showQuote)}>${showQuote ? 'Verlauf ausblenden' : 'Zitierten Verlauf anzeigen'}</button>`}
-        ${quote && showQuote && html`<div class="mail-text quote">${quote}</div>`}`}
+        ${quote && showQuote && html`<div class="mail-text quote"><${LinkText} text=${quote} /></div>`}`}
       ${spur && html`<div class="spur-info">
         <strong>Verfolgung</strong>
         <span>${spur.geoeffnet ? `Geöffnet ${spur.geoeffnet === 1 ? 'einmal' : `${spur.geoeffnet}-mal`}, zuerst ${fullDate(spur.zuerst_geoeffnet)}${spur.geoeffnet > 1 ? `, zuletzt ${fullDate(spur.zuletzt_geoeffnet)}` : ''}` : 'Noch nicht geöffnet'}</span>
@@ -5764,7 +5846,7 @@ function KampagneVorschau({ k, st, kk, name }) {
     ${st.schritte.length > 1 && html`<div class="seg small">${st.schritte.map((x) => html`<button type="button" key=${x.id}
       class=${'seg-btn' + (x.nr === s ? ' on' : '')} onClick=${() => setNr(x.nr)}>${x.nr === 1 ? 'Erste' : `Folge ${x.nr - 1}`}</button>`)}</div>`}
     <p class="small"><b>${m.betreff || '(ohne Betreff)'}</b></p>
-    <div class="mail-text quote">${m.text}</div>
+    <div class="mail-text quote"><${LinkText} text=${m.text} /></div>
     ${m.hinweise.map((h) => html`<p class="warnung" key=${h}>${h}</p>`)}
   </details>`;
 }

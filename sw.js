@@ -3,11 +3,11 @@
 // ankommen. Datenbank-Anfragen (andere Domain) laufen nie über den Cache.
 // „no-cache“: beim Server nachfragen statt bis zu 10 Minuten den Browser-Zwischenspeicher
 // von GitHub Pages zu nehmen. Unveränderte Dateien kosten dabei nur eine kurze Rückfrage.
-const CACHE = 'crm-v78';
+const CACHE = 'crm-v79';
 const SHELL = [
   './', 'index.html', 'styles.css', 'app.js', 'db.js', 'demo.js', 'config.js',
   'manifest.webmanifest', 'vendor/preact-htm.js', 'vendor/purify.js', 'vendor/supabase.js',
-  'icons/crm-192.png', 'icons/crm-512.png', 'icons/crm-apple-180.png', 'icons/logo.svg', 'icons/favicon.svg',
+  'icons/crm-192.png', 'icons/crm-512.png', 'icons/crm-apple-180.png', 'icons/crm-badge-96.png', 'icons/logo.svg', 'icons/favicon.svg',
   'vendor/fonts/Jost-Regular.ttf', 'vendor/fonts/Jost-Medium.ttf', 'vendor/fonts/Jost-SemiBold.ttf', 'vendor/fonts/Jost-Bold.ttf',
 ];
 
@@ -44,7 +44,7 @@ self.addEventListener('push', (e) => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data ? e.data.text() : '' }; }
   const jobs = [self.registration.showNotification(d.title || 'CRM', {
-    body: d.body || '', icon: 'icons/crm-192.png', badge: 'icons/crm-192.png', tag: 'wiedervorlagen',
+    body: d.body || '', icon: 'icons/crm-192.png', badge: 'icons/crm-badge-96.png', tag: 'wiedervorlagen',
     data: { url: d.url || '#/heute' },
   })];
   if (d.anzahl != null && self.navigator.setAppBadge) jobs.push(self.navigator.setAppBadge(d.anzahl).catch(() => {}));

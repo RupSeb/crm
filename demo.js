@@ -155,7 +155,7 @@ export function demoSeed() {
   s.emails.push({
     id: id(), message_id: `<demo-${seq}@beispiel.de>`, thread_id: null, mailbox: 'demo@beispiel.de', gmail_id: null, direction: 'out',
     from_email: 'demo@beispiel.de', from_name: 'Alex Demo', to_emails: ['info@example.com'], cc_emails: [], subject: 'Anfrage Unterlagen',
-    sent_at: ago(9, 2), body: 'Guten Tag,\n\nkönnen Sie mir die Unterlagen schicken?\n\nBeste Grüße\nAlex Demo', attachments: [], created_at: ago(9),
+    sent_at: ago(9, 2), body: 'Guten Tag,\n\nkönnen Sie mir die Unterlagen schicken? Unsere Anfrage steht auch unter www.example.com/anfrage.\n\nDie Liste der Anlagen <https://example.com/portal/kunden/unterlagen/2026/rahmenvertrag-und-anlagen-zur-pruefung-durch-den-einkauf?quelle=mail>\n\nBeste Grüße\nAlex Demo', attachments: [], created_at: ago(9),
   });
   // Letzter Blick ins Postfach vor 6 Stunden: Annas Mail von heute ist neu
   s.nutzer_gesehen = [{ id: id(), owner: 'demo@beispiel.de', bereich: 'postfach', at: ago(0, 6) }];
