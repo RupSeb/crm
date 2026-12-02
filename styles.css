@@ -1534,6 +1534,28 @@ body { font-variant-numeric: tabular-nums; }
 .kampagne-vorschau { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: var(--hover); }
 .kampagne-vorschau summary { cursor: pointer; font-weight: 500; }
 .kampagne-vorschau .seg { margin: 10px 0 4px; }
+/* Automatischer Versand (v82) */
+.versand-zahl { font-size: 15px; margin: 2px 0 6px; }
+.versand-zahl b { font: 600 26px/1 var(--font-serif); margin-right: 2px; }
+.versand-balken { height: 6px; border-radius: 3px; background: var(--hover); overflow: hidden; margin-bottom: 8px; }
+.versand-balken span { display: block; height: 100%; background: var(--gold); border-radius: 3px; }
+.versand-heute p, .als-naechstes p { text-wrap: pretty; }
+.plan-tag { border-top: 1px solid var(--border); }
+.plan-tag:first-of-type { border-top: 0; }
+.plan-kopf { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; width: 100%; padding: 9px 2px; border: 0; background: none;
+  color: var(--text); font: 14.5px var(--font); text-align: left; cursor: pointer; }
+.plan-kopf b { font-weight: 600; }
+.plan-kopf:hover b { color: var(--gold-l); }
+.plan-liste { display: flex; flex-direction: column; padding: 0 2px 8px; }
+.plan-zeile { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; align-items: center; padding: 5px 0; font-size: 13.5px; }
+.plan-wer { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.plan-wer a { color: var(--text); text-decoration: none; }
+.plan-wer a:hover { color: var(--gold-l); }
+.plan-grund { grid-column: 1 / -1; margin: 0; }
+.start-fakten { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 12px 0; font-size: 14px; }
+.start-fakten dt { color: var(--muted); }
+.start-fakten dd { margin: 0; }
+.start-liste { margin: 4px 0 10px; padding-left: 18px; font-size: 13.5px; }
 @media (max-width: 900px) {
   .kampagne-grid { grid-template-columns: 1fr; }
 }

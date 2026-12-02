@@ -631,7 +631,7 @@ function Main({ session }) {
     try {
       const [projects, stages, organizations, persons, allCards, meetings, meeting_persons, events, event_persons,
         card_shares, role, users, project_shares, card_events, card_seen, file_counts, claude, antworten, postfach_neu, einstellungen,
-        aktivitaeten, verkauf, angeheftet, kampagnen, kampagne_schritte, kampagne_kontakte, sperrliste] = await Promise.all([
+        aktivitaeten, verkauf, angeheftet, kampagnen, kampagne_schritte, kampagne_kontakte, sperrliste, kampagne_versand] = await Promise.all([
         ...['projects', 'stages', 'organizations', 'persons', 'cards'].map((t) => db.list(t)),
         db.list('meetings', {}, MEETING_COLUMNS),
         db.list('meeting_persons'),
@@ -654,6 +654,8 @@ function Main({ session }) {
         db.list('angeheftet').catch(() => []),
         // Kampagnen (40_kampagnen.sql), vor der Einrichtung in Supabase einfach leer
         ...['kampagnen', 'kampagne_schritte', 'kampagne_kontakte', 'sperrliste'].map((t) => db.list(t).catch(() => [])),
+        // Versandprotokoll (43_kampagnen_automatik.sql)
+        db.list('kampagne_versand').catch(() => []),
       ]);
       projects.sort(bySort);
       stages.sort(bySort);
@@ -669,7 +671,7 @@ function Main({ session }) {
         // Werte und Status (32_verkauf.sql) bekommt ein Gast von der Datenbank nicht, in der Demo auch nicht
         verkauf: role === 'gast' ? [] : verkauf || [],
         angeheftet: angeheftet || [],
-        kampagnen, kampagne_schritte, kampagne_kontakte, sperrliste });
+        kampagnen, kampagne_schritte, kampagne_kontakte, sperrliste, kampagne_versand });
       setLoadError(null);
     } catch (e) {
       setLoadError(friendly(e));
@@ -810,10 +812,15 @@ function Main({ session }) {
           return saved;
         } catch (e) { fail(e); load(); return null; }
       },
+      // Kontakte, Stand der Kampagne und Versandprotokoll (43_kampagnen_automatik.sql). Den Stand ändert auch der Zeitplan.
       async kampagneNeuLaden(kid) {
-        const rows = await db.list('kampagne_kontakte', { kampagne_id: kid });
-        setData((d) => ({ ...d, kampagne_kontakte: [...d.kampagne_kontakte.filter((x) => x.kampagne_id !== kid), ...rows] }));
+        const [rows, k, versand] = await Promise.all([db.list('kampagne_kontakte', { kampagne_id: kid }),
+          db.get('kampagnen', kid).catch(() => null), db.list('kampagne_versand').catch(() => null)]);
+        setData((d) => ({ ...d, kampagne_kontakte: [...d.kampagne_kontakte.filter((x) => x.kampagne_id !== kid), ...rows],
+          ...(k ? { kampagnen: d.kampagnen.map((x) => (x.id === kid ? k : x)) } : {}),
+          ...(versand ? { kampagne_versand: versand } : {}) }));
       },
+      kampagneSetzen(row) { if (row) put('kampagnen', row); },
       // Auf die Sperrliste. Die Datenbank sperrt betroffene Kontakte in offenen Kampagnen selbst, deshalb danach neu laden.
       async sperren(eintrag, grund = 'manuell') {
         const e = String(eintrag || '').trim().toLowerCase();
@@ -1070,6 +1077,16 @@ function Main({ session }) {
   }, [data, idx]);
   const kStand = useMemo(() => (data ? kampagnenStand(data) : new Map()),
     [data?.kampagnen, data?.kampagne_schritte, data?.kampagne_kontakte]);
+  // Demo: hier gibt es keinen Zeitplan in Supabase, die App spielt ihn nach. Alle 20 Sekunden je Postfach eine Mail,
+  // ohne Zeitfenster und Mindestabstand, damit man zusehen kann. Grenzen und Reihenfolge wie online.
+  const demoLauf = useRef({});
+  demoLauf.current = { data, idx, actions };
+  useEffect(() => {
+    if (!DEMO) return undefined;
+    const t = setInterval(() => { if (document.visibilityState === 'visible') demoVersandTakt(demoLauf.current).catch(() => {}); }, 20e3);
+    window.crmDemoVersand = () => demoVersandTakt(demoLauf.current);
+    return () => clearInterval(t);
+  }, []);
   useEffect(() => {
     if (!data) return;
     if (attention.n) navigator.setAppBadge?.(attention.n).catch(() => {});
@@ -5647,7 +5664,8 @@ function kampagnenStand(d) {
     const fehlt = [!k.absender && tr('Absender fehlt'), !(s1?.betreff || '').trim() && tr('Betreff der ersten Mail fehlt'),
       !(s1?.text || '').trim() && tr('Text der ersten Mail fehlt')].filter(Boolean);
     const frei = Math.max(0, (k.tageslimit || 20) - heuteGesendet);
-    const dran = k.status === 'aktiv' && !fehlt.length ? [...folge, ...neu].slice(0, frei) : [];
+    // Bei automatischen Kampagnen sendet der Zeitplan, dann ist für die Person nichts „dran“
+    const dran = k.status === 'aktiv' && !k.automatisch && !fehlt.length ? [...folge, ...neu].slice(0, frei) : [];
     out.set(k.id, { schritte, kontakte, heuteGesendet, folge, neu, fehlt, frei, dran });
   }
   return out;
@@ -5663,6 +5681,134 @@ const kkName = (kk, idx) => idx.person.get(kk.person_id)?.name || kk.email;
 const kkAngeschrieben = (l) => l.filter((kk) => kk.schritt > 0);
 // Antworten zählen nur unter den Angeschriebenen. Hat für info@ die Chefin geantwortet, zählt das bei ihr, nicht doppelt.
 const kkAntworten = (l) => l.filter((kk) => kk.schritt > 0 && ['beantwortet', 'firma'].includes(kk.status));
+
+// ---------------------------------------------------------------------------
+// Automatischer Versand (v82, supabase/43_kampagnen_automatik.sql)
+// ---------------------------------------------------------------------------
+// Gesendet wird in google-abgleich (/kampagnen), aufgerufen von pg_cron. Dieselben Werte und Regeln stehen dort,
+// damit „Als Nächstes“ hier zeigt, was der Zeitplan tun wird.
+const KK_AUTO = { von: 9 * 60, bis: 12 * 60, abstandMin: 8, rampeTage: 7, rampeGrenze: 6, postfachMax: 25, rueckAb: 20, rueckQuote: 0.05 };
+const KK_LAND = { irland: tr('Irland'), deutschland: tr('Deutschland'), anderes: tr('anderes Land') };
+
+function dublin(d = new Date()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Dublin', year: 'numeric', month: '2-digit',
+    day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(d).map((x) => [x.type, x.value]));
+  return { tag: `${p.year}-${p.month}-${p.day}`, minute: Number(p.hour) * 60 + Number(p.minute) };
+}
+const feiertagCache = new Map();
+function irischeFeiertage(jahr) {
+  if (feiertagCache.has(jahr)) return feiertagCache.get(jahr);
+  const out = new Set();
+  const iso = (d) => d.toISOString().slice(0, 10);
+  const tag = (m, t) => new Date(Date.UTC(jahr, m - 1, t));
+  const plus = (d, n) => new Date(d.getTime() + n * 864e5);
+  const ersterMontag = (m) => { let d = tag(m, 1); while (d.getUTCDay() !== 1) d = plus(d, 1); return d; };
+  const letzterMontag = (m) => { let d = tag(m + 1, 0); while (d.getUTCDay() !== 1) d = plus(d, -1); return d; };
+  for (const f of [tag(1, 1), tag(3, 17), tag(12, 25), tag(12, 26)]) {
+    let d = f;
+    while (d.getUTCDay() === 0 || d.getUTCDay() === 6 || out.has(iso(d))) d = plus(d, 1);
+    out.add(iso(d));
+  }
+  out.add(iso(tag(2, 1).getUTCDay() === 5 ? tag(2, 1) : ersterMontag(2)));
+  const a = jahr % 19, b = Math.floor(jahr / 100), c = jahr % 100, dd = Math.floor(b / 4), e = b % 4;
+  const f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - dd - g + 15) % 30;
+  const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const monat = Math.floor((h + l - 7 * m + 114) / 31), t = ((h + l - 7 * m + 114) % 31) + 1;
+  out.add(iso(plus(tag(monat, t), 1)));
+  [5, 6, 8].forEach((mo) => out.add(iso(ersterMontag(mo))));
+  out.add(iso(letzterMontag(10)));
+  feiertagCache.set(jahr, out);
+  return out;
+}
+const isoPlus = (tag, n) => new Date(Date.parse(`${tag}T12:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
+const istWerktag = (tag) => { const w = new Date(`${tag}T12:00:00Z`).getUTCDay(); return w >= 1 && w <= 5 && !irischeFeiertage(Number(tag.slice(0, 4))).has(tag); };
+const naechsterWerktag = (tag) => { let d = isoPlus(tag, 1); while (!istWerktag(d)) d = isoPlus(d, 1); return d; };
+// Wie werktage_plus() in 40_kampagnen.sql: nur Samstag und Sonntag zählen nicht
+function werktagePlusTag(tag, n) {
+  let d = tag;
+  for (let i = 0; i < n;) { d = isoPlus(d, 1); const w = new Date(`${d}T12:00:00Z`).getUTCDay(); if (w >= 1 && w <= 5) i += 1; }
+  return d;
+}
+const tageZwischen = (von, bis) => Math.round((Date.parse(`${bis}T12:00:00Z`) - Date.parse(`${von}T12:00:00Z`)) / 864e5);
+const uhrDublin = (min) => `${String(Math.floor(min / 60))}:${String(min % 60).padStart(2, '0')}`;
+function kkInDeutschland(kk, idx) {
+  const adr = String(idx.org.get(kk.org_id)?.address || '');
+  return /\.de$/i.test(String(kk.email || '').split('@')[1] || '') || /deutschland|germany/i.test(adr) || /\b\d{5}\s+\p{Lu}/u.test(adr);
+}
+// Was der Zeitplan an einem Kontakt anhalten würde (wie kampagneMail() in google-abgleich)
+function kkProblem(k, schritte, kk, idx) {
+  const m = kampagneMail(k, schritte, kk, idx);
+  if (!m) return tr('Für diesen Schritt gibt es keine Mail.');
+  const s1 = schritte.find((s) => s.nr === 1);
+  const ohneErsatz = (feld) => [...`${s1.betreff}\n${m.schritt.text}`.matchAll(KK_PLATZHALTER)].some((x) => x[1].toLowerCase() === feld && !x[2]);
+  if (!m.werte.vorname && ohneErsatz('vorname')) return tr('Kein Vorname bekannt und kein Ersatz wie {{vorname|there}}.');
+  if (!m.werte.firma && ohneErsatz('firma')) return tr('Keine Firma am Kontakt.');
+  return '';
+}
+
+// Plan des Zeitplans für ein Postfach: welche Mails an welchem Werktag rausgehen. k ist die Kampagne, die man ansieht.
+// Mit dabei sind alle automatisch laufenden Kampagnen desselben Postfachs, weil sie sich die Grenze des Postfachs teilen.
+// Läuft k noch nicht automatisch, rechnet der Plan so, als würde sie jetzt gestartet.
+function kampagnenPlan(d, idx, k, { tage = 5, demo = false } = {}) {
+  const jetzt = dublin();
+  const alle = (d.kampagnen || []).filter((x) => x.id === k.id
+    || (x.automatisch && x.status === 'aktiv' && x.absender && x.absender === k.absender && x.owner === k.owner));
+  const schritteOf = new Map(alle.map((x) => [x.id, (d.kampagne_schritte || []).filter((s) => s.kampagne_id === x.id).sort((a, b) => a.nr - b.nr)]));
+  const ids = new Set(alle.map((x) => x.id));
+  const sim = (d.kampagne_kontakte || []).filter((kk) => ids.has(kk.kampagne_id)).map((kk) => ({ ...kk }));
+  const log = (d.kampagne_versand || []).filter((v) => v.mailbox && v.mailbox === k.absender);
+  const ersteLog = log.reduce((m, v) => (!m || v.at < m ? v.at : m), null);
+  let tag = jetzt.tag;
+  if (!demo && (!istWerktag(tag) || jetzt.minute >= KK_AUTO.bis)) tag = naechsterWerktag(tag);
+  const rampeAb = ersteLog ? dublin(new Date(ersteLog)).tag : tag;
+  const heuteLog = log.filter((v) => dublin(new Date(v.at)).tag === jetzt.tag);
+  const deutschland = sim.filter((kk) => KK_OFFEN.includes(kk.status) && alle.find((x) => x.id === kk.kampagne_id).land !== 'deutschland'
+    && kkInDeutschland(kk, idx));
+  const gesperrtDE = new Set(deutschland.map((kk) => kk.id));
+  const offen = new Set(alle.filter((x) => !(x.land === 'deutschland' && !x.deutschland_ok)).map((x) => x.id));
+  const tageListe = [];
+  let letzterTag = null;
+  for (let n = 0; n < 260; n++) {
+    const grenzePostfach = tageZwischen(rampeAb, tag) < KK_AUTO.rampeTage ? KK_AUTO.rampeGrenze : KK_AUTO.postfachMax;
+    const istHeute = tag === jetzt.tag;
+    const gesendet = new Map(alle.map((x) => [x.id, istHeute ? heuteLog.filter((v) => v.kampagne_id === x.id).length : 0]));
+    let summe = istHeute ? heuteLog.length : 0;
+    const kandidaten = new Map(alle.map((x) => [x.id, offen.has(x.id) ? [
+      ...sim.filter((kk) => kk.kampagne_id === x.id && kk.status === 'laeuft' && kk.naechster_am && kk.naechster_am <= tag && !kk.versand_ab && !gesperrtDE.has(kk.id))
+        .sort((a, b) => a.naechster_am.localeCompare(b.naechster_am) || a.id - b.id),
+      ...sim.filter((kk) => kk.kampagne_id === x.id && kk.status === 'wartet' && !kk.versand_ab && !gesperrtDE.has(kk.id)).sort((a, b) => a.id - b.id),
+    ] : []]));
+    const eintraege = [];
+    while (summe < grenzePostfach) {
+      const wahl = alle.filter((x) => gesendet.get(x.id) < x.tageslimit && kandidaten.get(x.id).length)
+        .sort((a, b) => gesendet.get(a.id) / a.tageslimit - gesendet.get(b.id) / b.tageslimit || a.id - b.id)[0];
+      if (!wahl) break;
+      const kk = kandidaten.get(wahl.id).shift();
+      const schritte = schritteOf.get(wahl.id);
+      const problem = kkProblem(wahl, schritte, kk, idx);
+      if (problem) {
+        eintraege.push({ kk: { ...kk }, k: wahl, problem });
+        kk.status = 'gestoppt';
+        continue;
+      }
+      eintraege.push({ kk: { ...kk }, k: wahl, schritt: kk.schritt + 1 });
+      const naechster = schritte.find((s) => s.nr > kk.schritt + 1);
+      kk.schritt += 1;
+      kk.status = naechster ? 'laeuft' : 'fertig';
+      kk.naechster_am = naechster ? werktagePlusTag(tag, Math.max(1, naechster.abstand_tage)) : null;
+      gesendet.set(wahl.id, gesendet.get(wahl.id) + 1);
+      summe += 1;
+    }
+    const eigene = eintraege.filter((e) => e.k.id === k.id && !e.problem);
+    if (eigene.length) letzterTag = tag;
+    if (n < tage) tageListe.push({ tag, eintraege, grenzePostfach, heute: istHeute });
+    const nochWas = sim.some((kk) => kk.kampagne_id === k.id && KK_OFFEN.includes(kk.status) && !gesperrtDE.has(kk.id) && !kk.versand_ab);
+    if (n >= tage - 1 && (!nochWas || !offen.has(k.id))) break;
+    tag = naechsterWerktag(tag);
+  }
+  return { tage: tageListe, letzterTag, deutschland: deutschland.filter((kk) => kk.kampagne_id === k.id), heuteLog: heuteLog.filter((v) => v.kampagne_id === k.id),
+    postfachHeute: heuteLog.length, letzteMail: log.reduce((m, v) => (!m || v.at > m ? v.at : m), null) };
+}
 
 function KampagnenPage() {
   const { kampagnen, kStand: stand, actions, me } = useApp();
@@ -5701,6 +5847,7 @@ function KampagnenPage() {
         return html`<a key=${k.id} class="row" href=${`#/kampagne/${k.id}`}>
           <div class="row-main"><div class="row-title">${k.name}</div><div class="row-sub">${sub}</div></div>
           ${s.dran.length > 0 && html`<span class="badge kk-laeuft">${s.dran.length} ${tr('heute')}</span>`}
+          ${k.automatisch && k.status === 'aktiv' && html`<span class="badge kk-laeuft">${tr('sendet automatisch')}</span>`}
           <span class=${'badge kampagne-' + k.status}>${KAMPAGNE_STATUS[k.status]}</span>
         </a>`;
       })}
@@ -5756,12 +5903,24 @@ function useAbsender() {
 }
 
 function KampagnePage({ id }) {
-  const { kampagnen, kStand: stand, actions } = useApp();
+  const { kampagnen, kampagne_schritte, kampagne_kontakte, kampagne_versand, kStand: stand, actions, idx } = useApp();
   const k = kampagnen.find((x) => x.id === Number(id));
   const [mailOffen, setMailOffen] = useState(false);
   const [hinzu, setHinzu] = useState(false);
+  const [startOffen, setStartOffen] = useState(false);
+  // Uhr für „Versand heute“ und den Plan: jede Minute neu rechnen
+  const [, setTakt] = useState(0);
+  useEffect(() => { const t = setInterval(() => setTakt((n) => n + 1), 60e3); return () => clearInterval(t); }, []);
   // Antworten und Rückläufer setzt die Datenbank, deshalb beim Öffnen den frischen Stand holen
   useEffect(() => { if (k) actions.kampagneNeuLaden(k.id).catch(() => {}); }, [k?.id]);
+  // Läuft die Kampagne automatisch, alle zwei Minuten nachsehen, was der Zeitplan gesendet hat
+  useEffect(() => {
+    if (!k?.automatisch || k.status !== 'aktiv') return undefined;
+    const t = setInterval(() => { if (document.visibilityState === 'visible') actions.kampagneNeuLaden(k.id).catch(() => {}); }, 120e3);
+    return () => clearInterval(t);
+  }, [k?.id, k?.automatisch, k?.status]);
+  const plan = useMemo(() => (k ? kampagnenPlan({ kampagnen, kampagne_schritte, kampagne_kontakte, kampagne_versand }, idx, k, { demo: DEMO }) : null),
+    [k, kampagnen, kampagne_schritte, kampagne_kontakte, kampagne_versand, idx, Math.floor(Date.now() / 60e3)]);
   if (!k) return html`<${NotFound} what=${tr('Kampagne')} href="#/kampagnen" />`;
   const st = stand.get(k.id);
   const angeschrieben = kkAngeschrieben(st.kontakte).length;
@@ -5776,6 +5935,13 @@ function KampagnePage({ id }) {
       && !confirm(tr('In der Signatur stehen noch Angaben in eckigen Klammern, etwa [number]. Trotzdem starten?'))) return;
     try { await actions.save('kampagnen', { id: k.id, status: neu }); } catch { /* Meldung kommt über fail */ }
   }
+  // Auf Handversand zurück: der Zeitplan sendet nichts mehr, „Mails abarbeiten“ ist wieder da
+  async function vonHand() {
+    if (!confirm(tr('Der Zeitplan sendet für „{name}“ dann nichts mehr. Du schickst die Mails wieder selbst über „Mails abarbeiten“. Umstellen?', { name: k.name }))) return;
+    try { await actions.save('kampagnen', { id: k.id, automatisch: false }); } catch { /* Meldung kommt über fail */ }
+  }
+  const auto = !!k.automatisch;
+  const autoLaeuft = auto && k.status === 'aktiv';
   async function loeschen() {
     if (!confirm(tr('Kampagne „{name}“ mit allen Mails und Kontakten der Kampagne löschen? Kontakte im CRM bleiben.', { name: k.name }))) return;
     try { await actions.remove('kampagnen', k.id); go('#/kampagnen', true); } catch { /* Meldung kommt über fail */ }
@@ -5786,10 +5952,14 @@ function KampagnePage({ id }) {
     <div class="kampagne-kopf">
       <h1>${k.name}</h1>
       <span class=${'badge kampagne-' + k.status}>${KAMPAGNE_STATUS[k.status]}</span>
+      ${auto && k.status !== 'beendet' && html`<span class=${'badge ' + (autoLaeuft ? 'kk-laeuft' : 'kk-grau')}>${autoLaeuft ? tr('sendet automatisch') : tr('automatisch')}</span>`}
       <div class="kampagne-knoepfe">
-        ${k.status !== 'aktiv' && k.status !== 'beendet' && html`<button class="btn primary sm" onClick=${() => status('aktiv')}>
-          <${Icon} n="send" />${k.status === 'pausiert' ? tr('Fortsetzen') : tr('Starten')}</button>`}
+        ${k.status !== 'beendet' && !autoLaeuft && html`<button class="btn primary sm" onClick=${() => setStartOffen(true)}>
+          <${Icon} n="send" />${auto && k.status === 'pausiert' ? tr('Fortsetzen') : tr('Jetzt starten')}</button>`}
+        ${!auto && k.status !== 'aktiv' && k.status !== 'beendet' && html`<button class="btn sm ghost" onClick=${() => status('aktiv')}>
+          ${k.status === 'pausiert' ? tr('Von Hand fortsetzen') : tr('Von Hand senden')}</button>`}
         ${k.status === 'aktiv' && html`<button class="btn sm" onClick=${() => status('pausiert')}>${tr('Pausieren')}</button>`}
+        ${auto && k.status === 'pausiert' && html`<button class="btn sm ghost" onClick=${vonHand}>${tr('Von Hand senden')}</button>`}
         ${k.status !== 'beendet' && k.status !== 'entwurf' && html`<button class="btn sm ghost" onClick=${() => status('beendet')}>${tr('Beenden')}</button>`}
         ${k.status === 'beendet' && html`<button class="btn sm" onClick=${() => status('pausiert')}>${tr('Wieder öffnen')}</button>`}
         ${gesendetGesamt === 0 && html`<button class="btn sm ghost danger" onClick=${loeschen}><${Icon} n="trash" />${tr('Löschen')}</button>`}
@@ -5807,9 +5977,9 @@ function KampagnePage({ id }) {
     </div>
     <div class="kampagne-grid">
       <div>
-        <section class="tile kampagne-heute">
+        ${auto ? html`<${VersandHeute} k=${k} plan=${plan} />` : html`<section class="tile kampagne-heute">
           <h2>${tr('Heute dran')} <span class="count">${st.dran.length}</span></h2>
-          ${k.status !== 'aktiv' ? html`<p class="muted small">${k.status === 'entwurf' ? tr('Die Kampagne läuft noch nicht. Mit „Starten“ oben geht es los.')
+          ${k.status !== 'aktiv' ? html`<p class="muted small">${k.status === 'entwurf' ? tr('Die Kampagne läuft noch nicht. Mit „Jetzt starten“ sendet das CRM die Mails selbst, mit „Von Hand senden“ schickst du jede einzeln ab.')
               : k.status === 'pausiert' ? tr('Die Kampagne ist pausiert.') : tr('Die Kampagne ist beendet.')}</p>`
           : st.fehlt.length ? html`<p class="warnung">${tr('Noch nicht startklar:')} ${st.fehlt.join(', ')}.</p>`
           : st.dran.length ? html`<p class="muted small">${dranText(st)} ${tr('Heute schon gesendet:')} ${st.heuteGesendet} ${tr('von')} ${k.tageslimit}.</p>
@@ -5817,7 +5987,8 @@ function KampagnePage({ id }) {
           : html`<p class="muted small">${st.frei === 0 ? tr('Die Tagesgrenze von {tageslimit} Mails ist für heute erreicht.', { tageslimit: k.tageslimit })
               : st.neu.length || st.kontakte.some((kk) => kk.status === 'laeuft') ? tr('Für heute ist alles erledigt.')
               : tr('Noch keine Kontakte, die auf eine Mail warten.')}</p>`}
-        </section>
+        </section>`}
+        ${k.status !== 'beendet' && st.kontakte.length > 0 && html`<${AlsNaechstes} k=${k} plan=${plan} />`}
         <${KampagneKontakte} k=${k} st=${st} onHinzu=${() => setHinzu(true)} />
       </div>
       <div>
@@ -5827,7 +5998,177 @@ function KampagnePage({ id }) {
     </div>
     ${mailOffen && html`<${KampagneMailSheet} k=${k} st=${st} onClose=${() => { setMailOffen(false); actions.kampagneNeuLaden(k.id).catch(() => {}); }} />`}
     ${hinzu && html`<${KontakteHinzuSheet} k=${k} st=${st} stand=${stand} onClose=${() => setHinzu(false)} />`}
+    ${startOffen && html`<${StartSheet} k=${k} st=${st} plan=${plan} onClose=${() => setStartOffen(false)} />`}
   </div>`;
+}
+
+// Ein Takt des Zeitplans in der Demo (online macht das google-abgleich/kampagnen)
+let demoTaktLaeuft = false;
+async function demoVersandTakt({ data, idx, actions }) {
+  if (!DEMO || !data || !idx || demoTaktLaeuft) return 0;
+  demoTaktLaeuft = true;
+  let n = 0;
+  try {
+    const gruppen = new Map();
+    for (const k of data.kampagnen || []) {
+      if (!k.automatisch || k.status !== 'aktiv' || !k.absender) continue;
+      const key = `${k.owner}|${k.absender}`;
+      if (!gruppen.has(key)) gruppen.set(key, k);
+    }
+    for (const k of gruppen.values()) {
+      const plan = kampagnenPlan(data, idx, k, { tage: 1, demo: true });
+      const tag = plan.tage[0];
+      const e = tag?.heute && tag.eintraege[0];
+      if (!e) continue;
+      if (e.problem) {
+        await actions.kkAendern(e.kk, { status: 'gestoppt', naechster_am: null });
+        await actions.save('kampagnen', { id: e.k.id, letzter_fehler: `${e.kk.email} angehalten: ${e.problem}`, letzter_fehler_am: new Date().toISOString() });
+        continue;
+      }
+      const schritte = (data.kampagne_schritte || []).filter((s) => s.kampagne_id === e.k.id);
+      const mail = kampagneMail(e.k, schritte, e.kk, idx);
+      const res = await db.mailSend({ von: e.k.absender, an: e.kk.email, betreff: mail.betreff, text: mail.text, signatur: false, verfolgen: false,
+        antwort_auf: e.kk.schritt > 0 ? e.kk.letzte_gmail_id || null : null });
+      await db.rpc('kampagne_gesendet', { p_kontakt: e.kk.id, p_gmail_id: res?.gmail_id || null, p_thread_id: res?.thread_id || null, p_auto: true });
+      await actions.kampagneNeuLaden(e.k.id);
+      n += 1;
+    }
+  } finally { demoTaktLaeuft = false; }
+  return n;
+}
+
+// Kachel „Versand heute“ bei automatischen Kampagnen
+function VersandHeute({ k, plan }) {
+  const jetzt = dublin();
+  const heute = plan.tage.find((t) => t.heute);
+  const gesendet = plan.heuteLog.length;
+  const geplant = heute ? heute.eintraege.filter((e) => e.k.id === k.id && !e.problem).length : 0;
+  const ziel = Math.min(k.tageslimit, gesendet + geplant);
+  const werktag = istWerktag(jetzt.tag);
+  const fenster = tr('Gesendet wird werktags zwischen {von} und {bis} Uhr irischer Zeit, nicht an irischen Feiertagen.', { von: uhrDublin(KK_AUTO.von), bis: uhrDublin(KK_AUTO.bis) });
+  let lage;
+  if (k.status === 'pausiert') lage = tr('Die Kampagne ist pausiert. Mit „Fortsetzen“ oben sendet der Zeitplan weiter.');
+  else if (k.status !== 'aktiv') lage = tr('Die Kampagne ist beendet.');
+  else if (DEMO) lage = tr('In der Demo geht alle 20 Sekunden eine Mail raus, ohne Zeitfenster und ohne Mindestabstand. Verschickt wird dabei nichts.');
+  else if (!werktag) lage = tr('Heute ist in Irland kein Werktag. Weiter geht es am {0}.', { 0: tagText(naechsterWerktag(jetzt.tag)) });
+  else if (jetzt.minute < KK_AUTO.von) lage = tr('Der Versand beginnt heute um {0} Uhr irischer Zeit.', { 0: uhrDublin(KK_AUTO.von) });
+  else if (jetzt.minute >= KK_AUTO.bis) lage = tr('Für heute ist der Versand vorbei.');
+  else if (gesendet >= ziel) lage = ziel ? tr('Für heute ist alles raus.') : tr('Heute ist nichts mehr dran.');
+  else lage = tr('Der Zeitplan sendet gerade, mit unregelmäßigen Abständen von mindestens {0} Minuten.', { 0: KK_AUTO.abstandMin });
+  return html`<section class="tile kampagne-heute versand-heute">
+    <h2>${tr('Versand heute')}</h2>
+    <div class="versand-zahl"><b>${gesendet}</b> ${tr('von')} ${k.tageslimit} <span class="muted">${tr('Mails gesendet')}</span></div>
+    <div class="versand-balken" role="img" aria-label=${tr('{0} von {1} gesendet', { 0: gesendet, 1: k.tageslimit })}>
+      <span style=${`width:${Math.min(100, Math.round((100 * gesendet) / Math.max(1, k.tageslimit)))}%`}></span></div>
+    <p class="small">${lage}</p>
+    ${k.pausiert_grund && k.status === 'pausiert' && html`<p class="warnung">${tr('Angehalten:')} ${k.pausiert_grund}</p>`}
+    ${k.letzter_fehler && html`<p class="warnung">${tr('Zuletzt:')} ${k.letzter_fehler}${k.letzter_fehler_am ? ` (${fullDate(k.letzter_fehler_am)})` : ''}</p>`}
+    <p class="muted small">${fenster}
+      ${plan.letzteMail && ` ${tr('Letzte Mail aus {box}: {0}.', { box: k.absender, 0: fullDate(plan.letzteMail) })}`}
+      ${plan.tage[0] && plan.tage[0].grenzePostfach < KK_AUTO.postfachMax && ` ${tr('Das Postfach fährt noch hoch, in der ersten Woche gehen höchstens {0} Mails am Tag raus, über alle Kampagnen zusammen.', { 0: KK_AUTO.rampeGrenze })}`}</p>
+    ${k.gestartet_am && html`<p class="muted small">${tr('Gestartet von {wer} am {wann}.', { wer: k.gestartet_von, wann: fullDate(k.gestartet_am) })}</p>`}
+  </section>`;
+}
+
+function tagText(tag) {
+  const heute = dublin().tag;
+  if (tag === heute) return tr('heute');
+  if (tag === isoPlus(heute, 1)) return tr('morgen');
+  return new Date(`${tag}T12:00:00`).toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long' });
+}
+const schrittText = (nr) => (nr === 1 ? tr('Erste Mail') : tr('Folge-Mail {0}', { 0: nr - 1 }));
+
+// Kachel „Als Nächstes“: die nächsten Werktage mit Empfänger, Firma und Schritt
+function AlsNaechstes({ k, plan }) {
+  const { idx } = useApp();
+  const [offen, setOffen] = useState(() => new Set([0]));
+  const auto = k.automatisch && k.status === 'aktiv';
+  const umschalten = (i) => setOffen((s) => { const n = new Set(s); if (n.has(i)) n.delete(i); else n.add(i); return n; });
+  return html`<section class="tile als-naechstes">
+    <h2>${auto ? tr('Als Nächstes') : k.automatisch && k.status === 'pausiert' ? tr('Als Nächstes, wenn du fortsetzt') : tr('Als Nächstes, wenn du jetzt startest')}</h2>
+    ${!k.absender ? html`<p class="muted small">${tr('Erst mit Absender lässt sich der Plan berechnen.')}</p>` : html`
+      ${plan.tage.map((t, i) => {
+        const eigene = t.eintraege.filter((e) => e.k.id === k.id);
+        const andere = t.eintraege.filter((e) => e.k.id !== k.id && !e.problem).length;
+        const mails = eigene.filter((e) => !e.problem).length;
+        const angehalten = eigene.length - mails;
+        const kopf = tagText(t.tag);
+        return html`<div key=${t.tag} class="plan-tag">
+          <button type="button" class="plan-kopf" aria-expanded=${offen.has(i)} onClick=${() => umschalten(i)}>
+            <b>${kopf.charAt(0).toUpperCase() + kopf.slice(1)}</b>
+            <span class="muted small">${mails === 1 ? tr('1 Mail') : tr('{n} Mails', { n: mails })}${t.heute && plan.heuteLog.length ? ` ${tr('und {0} schon gesendet', { 0: plan.heuteLog.length })}` : ''}${angehalten ? ` · ${tr('{0} wird angehalten', { 0: angehalten })}` : ''}${andere ? ` · ${tr('{0} aus anderen Kampagnen desselben Postfachs', { 0: andere })}` : ''}</span>
+          </button>
+          ${offen.has(i) && html`<div class="plan-liste">
+            ${eigene.map((e) => {
+              const p = idx.person.get(e.kk.person_id);
+              const org = idx.org.get(e.kk.org_id ?? p?.org_id);
+              return html`<div key=${e.kk.id} class=${'plan-zeile' + (e.problem ? ' problem' : '')}>
+                <span class="plan-wer">${p ? html`<a href=${`#/kontakt/${p.id}`}>${p.name}</a>` : e.kk.email}
+                  <span class="muted small">${[org?.name, p ? e.kk.email : ''].filter(Boolean).join(' · ')}</span></span>
+                <span class=${'badge ' + (e.problem ? 'kk-fehler' : e.schritt === 1 ? 'kk-wartet' : 'kk-laeuft')}>${e.problem ? tr('wird angehalten') : schrittText(e.schritt)}</span>
+                ${e.problem && html`<span class="warnung plan-grund">${e.problem}</span>`}
+              </div>`;
+            })}
+            ${eigene.length === 0 && html`<p class="muted small">${tr('An diesem Tag geht aus dieser Kampagne nichts raus.')}</p>`}
+          </div>`}
+        </div>`;
+      })}
+      ${plan.letzterTag && html`<p class="muted small">${tr('Bei gleichbleibenden Grenzen geht die letzte Mail dieser Kampagne voraussichtlich am {0} raus. Antworten verkürzen das.', { 0: tagText(plan.letzterTag) })}</p>`}
+      ${plan.deutschland.length > 0 && html`<p class="warnung">${plan.deutschland.length === 1 ? tr('1 Kontakt bekommt keine automatische Mail, weil er vermutlich in Deutschland sitzt (.de-Adresse oder deutsche Anschrift).')
+        : tr('{n} Kontakte bekommen keine automatische Mail, weil sie vermutlich in Deutschland sitzen (.de-Adresse oder deutsche Anschrift).', { n: plan.deutschland.length })}</p>`}
+      <p class="muted small">${tr('Folge-Mails gehen vor neuen ersten Mails. Neue kommen in der Reihenfolge, in der sie in die Kampagne kamen. Antwortet jemand, fällt er aus dem Plan.')}</p>`}
+  </section>`;
+}
+
+// „Jetzt starten“ und „Fortsetzen“: zeigt vorher, was passiert. Die Datenbank prüft alles noch einmal
+// (kampagne_jetzt_starten in 43_kampagnen_automatik.sql) und lässt das nur mit zweitem Faktor in der App zu.
+function StartSheet({ k, st, plan, onClose }) {
+  const { actions, idx } = useApp();
+  const [land, setLand] = useState(k.land || '');
+  const [busy, setBusy] = useState(false);
+  const erster = plan.tage.find((t) => t.eintraege.some((e) => e.k.id === k.id && !e.problem));
+  const s1 = st.schritte.find((s) => s.nr === 1);
+  const eckig = KK_ECKIG.test(k.signatur || '') || st.schritte.some((s) => KK_ECKIG.test(`${s.betreff}\n${s.text}`));
+  const sperrDE = land === 'deutschland' && !k.deutschland_ok;
+  const fehlt = [...st.fehlt, !land && tr('Land der Empfänger fehlt'), eckig && tr('Angaben in eckigen Klammern')].filter(Boolean);
+  const offen = st.kontakte.filter((kk) => KK_OFFEN.includes(kk.status)).length;
+  const fortsetzen = k.automatisch && k.status === 'pausiert';
+  async function starten() {
+    if (busy || fehlt.length || sperrDE) return;
+    setBusy(true);
+    try {
+      if (land !== (k.land || '')) await actions.save('kampagnen', { id: k.id, land });
+      const neu = await db.rpc('kampagne_jetzt_starten', { p_kampagne: k.id });
+      actions.kampagneSetzen(Array.isArray(neu) ? neu[0] : neu);
+      actions.notify(tr('„{name}“ sendet jetzt automatisch.', { name: k.name }));
+      onClose();
+    } catch (e) { actions.fail(e); setBusy(false); }
+  }
+  return html`<${Sheet} title=${fortsetzen ? tr('Automatischen Versand fortsetzen') : tr('Jetzt starten')} onClose=${onClose}
+      action=${html`<button type="button" class="btn primary sm" disabled=${busy || fehlt.length > 0 || sperrDE} onClick=${starten}>
+        <${Icon} n="send" />${busy ? tr('Startet …') : fortsetzen ? tr('Fortsetzen') : tr('Jetzt starten')}</button>`}>
+    <p>${tr('Ab dann schickt das CRM die Mails dieser Kampagne selbst. Du musst nichts mehr anklicken. Mit „Pausieren“ hältst du es jederzeit an.')}</p>
+    <label class="field"><span>${tr('Empfänger sitzen in')}</span>
+      <select value=${land} onChange=${(e) => setLand(e.target.value)}>
+        <option value="">${tr('Bitte wählen')}</option>
+        ${Object.entries(KK_LAND).map(([v, l]) => html`<option key=${v} value=${v}>${l}</option>`)}
+      </select></label>
+    ${sperrDE && html`<p class="warnung">${tr('Werbemails an Firmen in Deutschland brauchen nach § 7 UWG eine vorherige Einwilligung. Der automatische Versand bleibt für diese Kampagne gesperrt.')}</p>`}
+    <dl class="start-fakten">
+      <dt>${tr('Absender')}</dt><dd>${k.absender || tr('fehlt')}</dd>
+      <dt>${tr('Mails am Tag')}</dt><dd>${tr('höchstens {0}', { 0: k.tageslimit })}${plan.tage[0]?.grenzePostfach < KK_AUTO.postfachMax ? `, ${tr('in der ersten Woche höchstens {0} je Postfach', { 0: KK_AUTO.rampeGrenze })}` : ''}</dd>
+      <dt>${tr('Zeitfenster')}</dt><dd>${tr('werktags {von} bis {bis} Uhr irischer Zeit', { von: uhrDublin(KK_AUTO.von), bis: uhrDublin(KK_AUTO.bis) })}</dd>
+      <dt>${tr('Kontakte offen')}</dt><dd>${offen}</dd>
+      <dt>${tr('Schritte')}</dt><dd>${st.schritte.map((s) => (s.nr === 1 ? tr('erste Mail') : tr('nach {0} Werktagen', { 0: s.abstand_tage }))).join(', ')}</dd>
+      <dt>${tr('Nächste Mail')}</dt><dd>${erster ? tagText(erster.tag) : tr('noch nicht absehbar')}</dd>
+    </dl>
+    ${fehlt.length > 0 && html`<p class="warnung">${tr('Noch nicht startklar:')} ${fehlt.join(', ')}.</p>`}
+    ${plan.deutschland.length > 0 && land !== 'deutschland' && html`<p class="warnung">${tr('{n} Kontakte mit .de-Adresse oder deutscher Anschrift werden übersprungen.', { n: plan.deutschland.length })}</p>`}
+    ${erster && html`<p class="small"><b>${tr('Die nächsten Empfänger')}</b></p>
+      <ul class="start-liste">${erster.eintraege.filter((e) => e.k.id === k.id).slice(0, 8).map((e) => html`<li key=${e.kk.id}>
+        ${idx.person.get(e.kk.person_id)?.name || e.kk.email}, ${e.problem ? html`<span class="warnung">${tr('wird angehalten')}: ${e.problem}</span>` : schrittText(e.schritt)}</li>`)}</ul>`}
+    ${s1 && html`<p class="muted small">${tr('Ohne Zählpixel und ohne umgeleitete Links. Folge-Mails gehen im selben Verlauf. Antwort, Abwesenheitsnotiz, Rückläufer und Sperrliste stoppen den Kontakt. Bei mehr als {0}% Rückläufern oder drei Sendefehlern hintereinander pausiert die Kampagne selbst.', { 0: Math.round(KK_AUTO.rueckQuote * 100) })}</p>`}
+  <//>`;
 }
 
 function KampagneEinstellungen({ k }) {
@@ -5853,6 +6194,12 @@ function KampagneEinstellungen({ k }) {
           ${boxen.map((b) => html`<option key=${b.address} value=${b.address}>${b.address}</option>`)}
         </select></label>
       ${absender && !boxen.length && html`<p class="muted small">${tr('Noch darf kein Postfach senden. Das schaltest du in den Einstellungen bei einem Postfach frei.')}</p>`}
+      <label class="field"><span>${tr('Empfänger sitzen in')}</span>
+        <select value=${k.land || ''} disabled=${k.automatisch && k.status === 'aktiv'} onChange=${(e) => speichern('land', e.target.value || null)}>
+          <option value="">${tr('Bitte wählen')}</option>
+          ${Object.entries(KK_LAND).map(([v, l]) => html`<option key=${v} value=${v}>${l}</option>`)}
+        </select></label>
+      ${k.land === 'deutschland' && html`<p class="warnung">${tr('Werbemails an Firmen in Deutschland brauchen nach § 7 UWG eine vorherige Einwilligung. Automatisch sendet diese Kampagne deshalb nicht.')}</p>`}
       <p class="muted small">${tr('Für Kaltakquise am besten ein eigenes Postfach auf einer eigenen Domain, nicht das Hauptpostfach.')}</p>
       <label class="field"><span>${tr('Höchstens Mails am Tag')}</span><input type="number" min="1" max="100" value=${limit}
         onInput=${(e) => setLimit(e.target.value)}
@@ -5984,6 +6331,8 @@ function KkZeile({ kk, k, st, antwort }) {
   const meta = [org?.name, kk.email,
     kk.schritt > 0 && tr('{schritt} von {gesamt} gesendet', { schritt: kk.schritt, gesamt }),
     kk.status === 'laeuft' && kk.naechster_am && tr('nächste {0}', { 0: dueInfo(kk.naechster_am)?.label || kk.naechster_am })].filter(Boolean).join(' · ');
+  // Reservierung des Zeitplans, die nicht wieder frei wurde (43_kampagnen_automatik.sql): bleibt stehen, bis jemand nachsieht
+  const haengt = kk.versand_ab && Date.now() - ts(kk.versand_ab) > 10 * 60e3;
   const setze = (fields, text) => actions.kkAendern(kk, fields, text);
   const snippet = antwort ? String(antwort.snippet || antwort.body || '').replace(/\s+/g, ' ').slice(0, 220) : '';
   const klingtNachAbmeldung = antwort && KK_ABMELDUNG.test(`${antwort.subject || ''} ${antwort.snippet || antwort.body || ''}`);
@@ -5998,6 +6347,8 @@ function KkZeile({ kk, k, st, antwort }) {
       ${kk.status === 'abwesend' && html`<button class="btn xs" onClick=${() => setze({ status: 'laeuft', naechster_am: todayStr() }, tr('läuft wieder'))}>${tr('Weiter senden')}</button>`}
       ${KK_OFFEN.includes(kk.status) || kk.status === 'abwesend' ? html`<button class="btn xs ghost" onClick=${() => setze({ status: 'gestoppt', naechster_am: null }, 'angehalten')}>${tr('Stoppen')}</button>`
       : kk.status === 'gestoppt' && html`<button class="btn xs ghost" onClick=${() => setze(kk.schritt === 0 ? { status: 'wartet' } : { status: 'laeuft', naechster_am: todayStr() }, tr('läuft wieder'))}>${tr('Fortsetzen')}</button>`}
+      ${haengt && html`<button class="btn xs" title=${tr('Der Zeitplan hat diesen Kontakt um {0} reserviert und nicht wieder freigegeben. Erst im Postfach nachsehen, ob die Mail raus ist.', { 0: fullDate(kk.versand_ab) })}
+        onClick=${() => { if (confirm(tr('Vorher im Postfach nachsehen, ob die Mail an {email} schon raus ist. Freigeben?', { email: kk.email }))) setze({ versand_ab: null }, tr('wieder frei')); }}>${tr('Freigeben')}</button>`}
       ${kk.status === 'wartet' && html`<button class="chip-x" title=${tr('Aus der Kampagne nehmen')} aria-label=${tr('{email} aus der Kampagne nehmen', { email: kk.email })}
         onClick=${() => actions.drop('kampagne_kontakte', kk.id).catch(() => {})}>×</button>`}
     </div>
@@ -6106,7 +6457,7 @@ function KampagneMailSheet({ k, st, onClose }) {
     setBusy(true);
     try {
       const frisch = await db.get('kampagne_kontakte', kk.id);
-      if (!KK_OFFEN.includes(frisch.status) || frisch.schritt !== kk.schritt) {
+      if (!KK_OFFEN.includes(frisch.status) || frisch.schritt !== kk.schritt || frisch.versand_ab) {
         actions.kkSetzen(frisch);
         actions.notify(tr('{name}: {1}. Diese Mail ging nicht raus.', { name, 1: KK_STATUS[frisch.status]?.[0] || frisch.status }));
         weiter();

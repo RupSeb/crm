@@ -292,7 +292,7 @@ const KEY = 'crm-demo-v13';
 const TABLES = ['projects', 'stages', 'organizations', 'persons', 'cards', 'notes', 'meetings', 'meeting_persons',
   'emails', 'email_persons', 'events', 'event_persons', 'card_shares', 'project_shares', 'card_events', 'card_seen',
   'nachfass_aus', 'nutzer_gesehen', 'nutzer_einstellungen', 'aktivitaeten', 'verkauf',
-  'kampagnen', 'kampagne_schritte', 'kampagne_kontakte', 'sperrliste', 'angeheftet'];
+  'kampagnen', 'kampagne_schritte', 'kampagne_kontakte', 'sperrliste', 'angeheftet', 'kampagne_versand'];
 // Zum Ausprobieren der Gast-Ansicht: ?demo&gast in der Adresse
 const DEMO_GUEST = new URLSearchParams(location.search).has('gast');
 const DEMO_USERS = [
@@ -456,7 +456,11 @@ function demoSperrlisteAnwenden(eintrag) {
 }
 function demoZeileNeu(table, r) {
   const s = state();
-  if (table === 'kampagnen') Object.assign(r, { status: r.status || 'entwurf', tageslimit: r.tageslimit || 20, signatur: r.signatur ?? '' });
+  if (table === 'kampagnen') {
+    Object.assign(r, { status: r.status || 'entwurf', tageslimit: r.tageslimit || 20, signatur: r.signatur ?? '', automatisch: false,
+      land: r.land ?? null, deutschland_ok: false, gestartet_von: null, gestartet_am: null, pausiert_grund: null, fehler_folge: 0,
+      letzter_fehler: null, letzter_fehler_am: null });
+  }
   if (table === 'sperrliste') {
     r.eintrag = lc(r.eintrag).trim();
     r.grund = r.grund || 'manuell';
@@ -471,10 +475,16 @@ function demoZeileNeu(table, r) {
       antwort_email_id: null, antwort_am: null });
   }
 }
-function demoKampagneGesendet({ p_kontakt, p_gmail_id, p_thread_id }) {
+// p_auto gibt es nur in der Demo: dort spielt die App den Zeitplan nach (43_kampagnen_automatik.sql)
+function demoKampagneGesendet({ p_kontakt, p_gmail_id, p_thread_id, p_auto }) {
   const s = state();
   const k = s.kampagne_kontakte.find((x) => x.id === p_kontakt);
   if (!k) throw new Error('Diesen Kontakt gibt es in keiner deiner Kampagnen.');
+  // Protokoll wie der Trigger kampagne_versand_merken
+  s.seq += 1;
+  s.kampagne_versand.push({ id: s.seq, owner: 'demo@beispiel.de', kampagne_id: k.kampagne_id, kontakt_id: k.id,
+    mailbox: s.kampagnen.find((x) => x.id === k.kampagne_id)?.absender || null, email: k.email, schritt: k.schritt + 1,
+    automatisch: !!p_auto, at: now() });
   const neu = k.schritt + 1;
   const naechster = s.kampagne_schritte.filter((x) => x.kampagne_id === k.kampagne_id && x.nr > neu).sort((a, b) => a.nr - b.nr)[0];
   const offen = ['wartet', 'laeuft'].includes(k.status);
@@ -597,6 +607,30 @@ const demo = {
       return null;
     }
     if (fn === 'kampagne_gesendet') return demoKampagneGesendet(args);
+    // Wie kampagne_jetzt_starten() in 43_kampagnen_automatik.sql
+    if (fn === 'kampagne_jetzt_starten') {
+      if (DEMO_GUEST) throw new Error('Den automatischen Versand startest du nur in der App mit zweitem Faktor.');
+      const s = state();
+      const k = s.kampagnen.find((x) => x.id === args.p_kampagne);
+      if (!k) throw new Error('Diese Kampagne gibt es nicht.');
+      if (k.status === 'beendet') throw new Error('Die Kampagne ist beendet.');
+      if (!k.land) throw new Error('Bitte zuerst angeben, wo die Empfänger sitzen.');
+      if (k.land === 'deutschland' && !k.deutschland_ok) {
+        throw new Error('Werbemails an Firmen in Deutschland brauchen eine Einwilligung (§ 7 UWG). Der automatische Versand bleibt für diese Kampagne gesperrt.');
+      }
+      if (!k.absender) throw new Error('Bitte zuerst den Absender wählen.');
+      if (!demoKonten.some((x) => x.address === k.absender && x.darf_senden)) throw new Error(`${k.absender} darf nicht senden. Das schaltest du in den Einstellungen beim Postfach frei.`);
+      const s1 = s.kampagne_schritte.find((x) => x.kampagne_id === k.id && x.nr === 1);
+      if (!s1 || !s1.betreff.trim() || !s1.text.trim()) throw new Error('Betreff und Text der ersten Mail fehlen noch.');
+      const eckig = /\[[A-Za-zÄÖÜäöüß .]{3,30}\]/;
+      if (eckig.test(k.signatur || '') || s.kampagne_schritte.some((x) => x.kampagne_id === k.id && eckig.test(x.text + x.betreff))) {
+        throw new Error('In der Signatur oder in einer Mail steht noch eine Angabe in eckigen Klammern.');
+      }
+      Object.assign(k, { automatisch: true, status: 'aktiv', gestartet_von: 'demo@beispiel.de', gestartet_am: now(), pausiert_grund: null,
+        fehler_folge: 0, letzter_fehler: null, letzter_fehler_am: null, updated_at: now() });
+      persist();
+      return copy(k);
+    }
     if (DEMO_GUEST && ['antworten_offen', 'mails_ohne_antwort'].includes(fn)) return [];
     if (fn === 'antworten_offen') return demoAntworten();
     if (fn === 'mails_ohne_antwort') return demoOhneAntwort(args.p_tage ?? 3);
@@ -751,6 +785,12 @@ const demo = {
   async update(table, id, patch) {
     const r = state()[table].find((x) => x.id === id);
     if (!r) throw new Error('Eintrag nicht gefunden');
+    // Wie der Trigger kampagne_automatik_schutz in 43_kampagnen_automatik.sql
+    if (table === 'kampagnen') {
+      const n = { ...r, ...patch };
+      if (['deutschland_ok', 'gestartet_von', 'gestartet_am'].some((f) => f in patch && patch[f] !== r[f])) throw new Error('Diese Angaben setzt nur „Jetzt starten“.');
+      if (n.automatisch && n.status === 'aktiv' && !(r.automatisch && r.status === 'aktiv')) throw new Error('Den automatischen Versand startest du in der App mit „Jetzt starten“.');
+    }
     const before = { ...r };
     Object.assign(r, patch, { updated_at: now() });
     if (table === 'cards') { logDemoUpdate(before, r); demoFeedback(r, before); }
