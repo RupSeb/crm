@@ -292,7 +292,7 @@ const KEY = 'crm-demo-v13';
 const TABLES = ['projects', 'stages', 'organizations', 'persons', 'cards', 'notes', 'meetings', 'meeting_persons',
   'emails', 'email_persons', 'events', 'event_persons', 'card_shares', 'project_shares', 'card_events', 'card_seen',
   'nachfass_aus', 'nutzer_gesehen', 'nutzer_einstellungen', 'aktivitaeten', 'verkauf',
-  'kampagnen', 'kampagne_schritte', 'kampagne_kontakte', 'sperrliste'];
+  'kampagnen', 'kampagne_schritte', 'kampagne_kontakte', 'sperrliste', 'angeheftet'];
 // Zum Ausprobieren der Gast-Ansicht: ?demo&gast in der Adresse
 const DEMO_GUEST = new URLSearchParams(location.search).has('gast');
 const DEMO_USERS = [
@@ -783,6 +783,7 @@ const demo = {
       s.card_seen = s.card_seen.filter((x) => x.card_id !== id);
       s.aktivitaeten = s.aktivitaeten.filter((x) => x.card_id !== id);
       s.verkauf = s.verkauf.filter((x) => x.card_id !== id);
+      s.angeheftet = s.angeheftet.filter((x) => x.card_id !== id);
     }
     if (table === 'persons') unlink('aktivitaeten', 'person_id');
     if (table === 'organizations') unlink('aktivitaeten', 'org_id');

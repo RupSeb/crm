@@ -288,6 +288,8 @@ const ICONS = {
   users: '<circle cx="9" cy="8.5" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><path d="M15.5 5.3a3.5 3.5 0 010 6.4M18 14.9c2 .8 3.2 2.5 3.5 5.1"/>',
   lines: '<path d="M4 6.5h16M4 12h16M4 17.5h10"/>',
   pin: '<path d="M12 21.5s7-6.4 7-11.5a7 7 0 10-14 0c0 5.1 7 11.5 7 11.5z"/><circle cx="12" cy="10" r="2.5"/>',
+  // Stecknadel zum Anheften (v81), „pin“ oben ist die Ortsmarke
+  nadel: '<path d="M8.5 3.5h7"/><path d="M10 3.5l-.6 6L6 13v1.5h12V13l-3.4-3.5-.6-6"/><path d="M12 14.5v6"/>',
   more: '<circle cx="12" cy="5.5" r=".9"/><circle cx="12" cy="12" r=".9"/><circle cx="12" cy="18.5" r=".9"/>',
   archiv: '<rect x="3.5" y="4.5" width="17" height="4" rx="1"/><path d="M5 8.5v10a1.5 1.5 0 001.5 1.5h11a1.5 1.5 0 001.5-1.5v-10M10 12.5h4"/>',
   send: '<path d="M21 3L10.5 13.5"/><path d="M21 3l-6.5 18-4-7.5-7.5-4z"/>',
@@ -629,7 +631,7 @@ function Main({ session }) {
     try {
       const [projects, stages, organizations, persons, allCards, meetings, meeting_persons, events, event_persons,
         card_shares, role, users, project_shares, card_events, card_seen, file_counts, claude, antworten, postfach_neu, einstellungen,
-        aktivitaeten, verkauf, kampagnen, kampagne_schritte, kampagne_kontakte, sperrliste] = await Promise.all([
+        aktivitaeten, verkauf, angeheftet, kampagnen, kampagne_schritte, kampagne_kontakte, sperrliste] = await Promise.all([
         ...['projects', 'stages', 'organizations', 'persons', 'cards'].map((t) => db.list(t)),
         db.list('meetings', {}, MEETING_COLUMNS),
         db.list('meeting_persons'),
@@ -648,6 +650,8 @@ function Main({ session }) {
         db.list('nutzer_einstellungen').catch(() => []),
         db.list('aktivitaeten').catch(() => []),
         db.list('verkauf').catch(() => []),
+        // Angeheftete Deals (42_angeheftet.sql), die Datenbank gibt nur die eigenen heraus
+        db.list('angeheftet').catch(() => []),
         // Kampagnen (40_kampagnen.sql), vor der Einrichtung in Supabase einfach leer
         ...['kampagnen', 'kampagne_schritte', 'kampagne_kontakte', 'sperrliste'].map((t) => db.list(t).catch(() => [])),
       ]);
@@ -664,6 +668,7 @@ function Main({ session }) {
         aktivitaeten: aktivitaeten || [],
         // Werte und Status (32_verkauf.sql) bekommt ein Gast von der Datenbank nicht, in der Demo auch nicht
         verkauf: role === 'gast' ? [] : verkauf || [],
+        angeheftet: angeheftet || [],
         kampagnen, kampagne_schritte, kampagne_kontakte, sperrliste });
       setLoadError(null);
     } catch (e) {
@@ -872,6 +877,22 @@ function Main({ session }) {
         setData((d) => ({ ...d, card_seen: [...d.card_seen.filter((x) => !(x.card_id === cardId && x.email.toLowerCase() === me)), row] }));
         try { await db.upsert('card_seen', row, 'card_id,email'); } catch { /* nicht kritisch */ }
       },
+      // Anheften und lösen (42_angeheftet.sql). Höchstens 50, archivierte zählen nicht, das prüft auch die Datenbank.
+      async anheften(cardId) {
+        const d = dataRef.current;
+        if ((d.angeheftet || []).some((x) => x.card_id === cardId)) return;
+        const aktiv = (d.angeheftet || []).filter((x) => { const c = d.cards.find((k) => k.id === x.card_id); return c && !c.archived; });
+        if (aktiv.length >= 50) { setToast({ text: tr('Höchstens 50 Deals lassen sich anheften. Löse zuerst einen anderen.') }); return; }
+        try {
+          const row = await db.insert('angeheftet', { card_id: cardId });
+          setData((x) => ({ ...x, angeheftet: [...(x.angeheftet || []), row] }));
+        } catch (e) { fail(e); }
+      },
+      async loesen(cardId) {
+        const rows = (dataRef.current.angeheftet || []).filter((x) => x.card_id === cardId);
+        setData((x) => ({ ...x, angeheftet: (x.angeheftet || []).filter((r) => r.card_id !== cardId) }));
+        try { for (const r of rows) await db.remove('angeheftet', r.id); } catch (e) { fail(e); load(); }
+      },
       async remove(table, id) {
         try { await db.remove(table, id); await load(); } catch (e) { fail(e); throw e; }
       },
@@ -998,7 +1019,13 @@ function Main({ session }) {
     // Sperrliste der Kampagnen: Adresse oder ganze Domain
     const sperre = new Set((data.sperrliste || []).map((x) => x.eintrag));
     const sperrOf = (mail) => { const m = String(mail || '').toLowerCase(); return sperre.has(m) || sperre.has('@' + (m.split('@')[1] || '')); };
+    // Angeheftete Deals in der Reihenfolge des Anheftens. Deals, die ich nicht mehr sehe, fallen weg.
+    const angeheftet = [...(data.angeheftet || [])].sort((a, b) => ts(a.created_at) - ts(b.created_at) || a.id - b.id)
+      .map((x) => cardById.get(x.card_id)).filter(Boolean);
+    const pinned = new Set(angeheftet.map((c) => c.id));
     return {
+      angeheftet,
+      pinned,
       sperrOf,
       answerOf,
       verkaufOf: new Map((data.verkauf || []).map((v) => [v.card_id, v])),
@@ -1370,7 +1397,7 @@ const deviceName = () => {
 };
 
 function PushSettings() {
-  const { actions } = useApp();
+  const { actions, isGuest, einstellungen } = useApp();
   const [state, setState] = useState('lädt');
   const [busy, setBusy] = useState(false);
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
@@ -1425,6 +1452,10 @@ function PushSettings() {
           <button type="button" class="btn ghost" disabled=${busy} onClick=${off}>${tr('Ausschalten')}</button>`
         : html`<button type="button" class="btn primary" disabled=${busy || state === 'lädt'} onClick=${on}>${tr('Erinnerungen einschalten')}</button>`}
       </div>`}
+    ${!isGuest && html`<label class="check-line"><input type="checkbox" checked=${einstellungen?.push_angeheftet !== false}
+        onChange=${(e) => actions.saveEinstellungen({ push_angeheftet: e.target.checked }).catch(() => {})} />
+      ${tr('Auch melden, wenn jemand anderes einen angehefteten Deal ändert')}</label>
+    <p class="muted small">${tr('Gilt für dich auf allen Geräten mit eingeschalteten Erinnerungen. Je Deal kommt höchstens alle 30 Minuten eine Mitteilung.')}</p>`}
   </div>`;
 }
 
@@ -2692,6 +2723,28 @@ function ColMenu({ stage, canLeft, canRight, label, onRename, onMove, onAdd, onD
   </div>`;
 }
 
+// Angeheftete Deals (v81, Vorbild beQ-CRM): Leiste oben auf dem Board, in jeder Pipeline dieselbe, nur für mich.
+// Darin stehen auch geteilte Deals aus fremden Pipelines. Der grüne Punkt heißt: Jemand anderes hat seit meinem
+// letzten Öffnen etwas geändert (wie „Neu“ an den Karten). Archivierte Deals stehen nicht in der Leiste.
+function AngeheftetLeiste() {
+  const { idx } = useApp();
+  const list = idx.angeheftet.filter((c) => !c.archived);
+  if (!list.length) return null;
+  return html`<nav class="pin-leiste" aria-label=${tr('Angeheftete Deals')}>
+    <span class="pin-kopf"><${Icon} n="nadel" />${tr('Angeheftet')}</span>
+    ${list.map((c) => {
+    const neu = idx.isNew(c);
+    const ort = [idx.project.get(c.project_id)?.name, stageLabel(idx.stage.get(c.stage_id)?.name)].filter(Boolean).join(' · ');
+    return html`<a key=${c.id} class=${'pin-deal' + (neu ? ' neu' : '')} href=${`#/karte/${c.id}`}
+        title=${neu ? `${c.title} (${tr('Jemand anderes hat seit deinem letzten Öffnen etwas geändert')})` : c.title}>
+      ${neu && html`<span class="pin-punkt"><span class="sr-only">${tr('Neu')}</span></span>`}
+      <span class="pin-titel">${c.title}</span>
+      <span class="pin-ort">${ort}</span>
+    </a>`;
+  })}
+  </nav>`;
+}
+
 function Board({ projectId, archiv = false }) {
   const { projects, stages, cards, idx, isMobile, isGuest, actions, session } = useApp();
   const [q, setQ] = useState('');
@@ -2911,6 +2964,7 @@ function Board({ projectId, archiv = false }) {
       return html`<div class="board-page">
         ${projectTabs}
         ${search}
+        <${AngeheftetLeiste} />
         ${share}
         ${labelFilter}
         ${ansichtSchalter}
@@ -2923,6 +2977,7 @@ function Board({ projectId, archiv = false }) {
     return html`<div class="board-page">
       ${projectTabs}
       ${search}
+      <${AngeheftetLeiste} />
       ${share}
       ${labelFilter}
       ${ansichtSchalter}
@@ -2947,6 +3002,7 @@ function Board({ projectId, archiv = false }) {
   if (liste) {
     return html`<div class="board-page">
       <div class="board-head">${projectTabs}${search}${ansichtSchalter}${share}</div>
+      <${AngeheftetLeiste} />
       ${labelFilter}
       ${archivHint}
       <${DealListe} list=${visible} cols=${cols} neuHref=${newHref(ersteOffene)} />
@@ -2955,6 +3011,7 @@ function Board({ projectId, archiv = false }) {
   }
   return html`<div class="board-page">
     <div class="board-head">${projectTabs}${search}${ansichtSchalter}${share}</div>
+    <${AngeheftetLeiste} />
     ${labelFilter}
     ${archivHint}
     <div class="board" style=${`--cols:${cols.length + (adding ? 1 : 0)}`} onDragOver=${edgeScroll}>
@@ -3171,6 +3228,7 @@ function CardItem({ card, dragging, onDragStart, onDragEnd }) {
         <${Icon} n="clip" />${idx.filesOf.get(card.id)}</span>`}
       ${((idx.sharesOf.get(card.id) || []).length > 0 || (idx.projectSharesOf.get(card.project_id) || []).length > 0)
         && html`<span class="shared-mark" title=${tr('Geteilt')}><${Icon} n="share" /></span>`}
+      ${idx.pinned.has(card.id) && html`<span class="pin-mark" title=${tr('Angeheftet')}><${Icon} n="nadel" /></span>`}
       <span>${relDate(card.updated_at)}</span></div>
   </a>`;
 }
@@ -3532,7 +3590,13 @@ function CardSheet({ id, query }) {
 
   const saveTop = html`<button type="button" class="btn primary sm" disabled=${busy || !form.title.trim()} onClick=${saveAll}
     title=${tr('Deal und angefangene Notiz speichern und schließen')}>${tr('Speichern')}</button>`;
-  const headActions = html`${card && !isNew && html`<${ClaudeButton} prompt=${claudeAsk.deal(card)} cls="btn sm ghost" label=${tr('Claude')} />`}${saveTop}`;
+  // Anheften (v81): nur für mich, ändert nichts am Deal. Am Handy nur die Nadel, der Text bleibt für Screenreader.
+  const pinned = card && idx.pinned.has(card.id);
+  const pinBtn = card && !isNew && !isGuest && html`<button type="button" class=${'btn sm ghost pin-btn' + (pinned ? ' on' : '')}
+    aria-pressed=${pinned} onClick=${() => (pinned ? actions.loesen(card.id) : actions.anheften(card.id))}
+    title=${pinned ? tr('Lösen, dann verschwindet der Deal aus der Leiste oben auf dem Board') : tr('Anheften, dann steht der Deal oben auf dem Board. Das siehst nur du.')}>
+    <${Icon} n="nadel" /><span class="pin-btn-text">${pinned ? tr('Angeheftet') : tr('Anheften')}</span></button>`;
+  const headActions = html`${pinBtn}${card && !isNew && html`<${ClaudeButton} prompt=${claudeAsk.deal(card)} cls="btn sm ghost" label=${tr('Claude')} />`}${saveTop}`;
   return html`<${Sheet} title=${isNew ? tr('Neuer Deal') : tr('Deal')} onClose=${leave} action=${headActions}>
     <div class="drop-zone" ...${dropProps}>
     ${dropping && html`<div class="drop-hint"><${Icon} n="clip" />${tr('Dateien hier ablegen, sie hängen dann an „')}${card.title}“</div>`}
@@ -5193,7 +5257,7 @@ function EmailItem({ mail: m, people = [], showBox = false, isNew = false, offen
       }
     } catch (e) { if (w) w.close(); actions.fail(e); } finally { setFileBusy(null); }
   }
-  return html`<article class=${'mail' + (open ? ' open' : '') + (isNew ? tr(' neu') : '')}>
+  return html`<article class=${'mail' + (open ? ' open' : '') + (isNew ? ' neu' : '')}>
     <div class="mail-row" role="button" tabindex="0" aria-expanded=${open} onClick=${toggle}
       onKeyDown=${(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggle(); } }}>
       <span class=${'mail-dir ' + (out ? 'out' : 'in')} title=${out ? tr('Gesendet') : isNew ? tr('Neu seit deinem letzten Blick') : tr('Empfangen')}>${out ? '↗' : '↘'}</span>

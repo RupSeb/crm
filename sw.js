@@ -3,7 +3,7 @@
 // ankommen. Datenbank-Anfragen (andere Domain) laufen nie über den Cache.
 // „no-cache“: beim Server nachfragen statt bis zu 10 Minuten den Browser-Zwischenspeicher
 // von GitHub Pages zu nehmen. Unveränderte Dateien kosten dabei nur eine kurze Rückfrage.
-const CACHE = 'crm-v80';
+const CACHE = 'crm-v81';
 const SHELL = [
   './', 'index.html', 'styles.css', 'app.js', 'i18n.js', 'i18n-en.js', 'db.js', 'demo.js', 'config.js',
   'manifest.webmanifest', 'vendor/preact-htm.js', 'vendor/purify.js', 'vendor/supabase.js',
@@ -39,12 +39,13 @@ self.addEventListener('fetch', (e) => {
   );
 });
 
-// Erinnerung an Wiedervorlagen (Funktion „erinnerung“): Mitteilung zeigen, Zahl ans App-Symbol
+// Mitteilungen der Funktion „erinnerung“: Wiedervorlagen am Morgen (Zahl ans App-Symbol) und seit v81 Änderungen
+// an angehefteten Deals. tag hält je Deal nur die jüngste Mitteilung, ohne tag gilt „wiedervorlagen“.
 self.addEventListener('push', (e) => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data ? e.data.text() : '' }; }
   const jobs = [self.registration.showNotification(d.title || 'CRM', {
-    body: d.body || '', icon: 'icons/crm-192.png', badge: 'icons/crm-badge-96.png', tag: 'wiedervorlagen',
+    body: d.body || '', icon: 'icons/crm-192.png', badge: 'icons/crm-badge-96.png', tag: d.tag || 'wiedervorlagen',
     data: { url: d.url || '#/heute' },
   })];
   if (d.anzahl != null && self.navigator.setAppBadge) jobs.push(self.navigator.setAppBadge(d.anzahl).catch(() => {}));
