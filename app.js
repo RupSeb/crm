@@ -5186,8 +5186,158 @@ function parseActionItems(summary, isMe) {
   return items;
 }
 
+// ---------------------------------------------------------------------------
+// Komplettes Transkript am Meeting (v85, Vorbild beQ CRM). Kommt aus Fireflies (tools/fireflies_abgleich.py)
+// oder wird von Hand eingefügt, etwa aus Teams oder Gemini. Eine Zeile je Redebeitrag: „Name (12:34): Gesagtes“
+// (46_transkripte.sql). Andere Zeilen zeigt die App als Absatz ohne Sprecher.
+const TR_ZEILE = /^(.+?) \((\d{1,2}:\d{2}(?::\d{2})?)\): ?(.*)$/;
+const PLATZHALTER_SPRECHER = /^(speaker|sprecher) ?\d+$/i;
+function trZeilen(text) {
+  return String(text || '').split('\n').map((l) => l.trim()).filter(Boolean).map((l, i) => {
+    const m = l.match(TR_ZEILE);
+    return m ? { i, wer: m[1], zeit: m[2], text: m[3] } : { i, wer: '', zeit: '', text: l };
+  });
+}
+function markiere(text, woerter) {
+  if (!woerter.length) return text;
+  const re = new RegExp(`(${woerter.map(escapeRe).join('|')})`, 'gi');
+  return text.split(re).map((teil, k) => (k % 2 ? html`<mark key=${k}>${teil}</mark>` : teil));
+}
+
+function MeetingTranskript({ m, namen }) {
+  const { actions } = useApp();
+  const [row, setRow] = useState(undefined); // undefined: lädt, null: keins
+  const [auf, setAuf] = useState(false);
+  const [q, setQ] = useState('');
+  const [edit, setEdit] = useState(null);
+  const [umb, setUmb] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [springe, setSpringe] = useState(null);
+  const listRef = useRef(null);
+  const umbRef = useRef(null);
+  useEffect(() => { if (umb) umbRef.current?.focus(); }, [umb?.alt]);
+  useEffect(() => {
+    setRow(undefined); setAuf(false); setQ(''); setEdit(null); setUmb(null);
+    db.list('meeting_transkripte', { id: m.id }).then((r) => setRow(r[0] || null)).catch((e) => { setRow(null); actions.fail(e); });
+  }, [m.id]);
+  const zeilen = useMemo(() => (row ? trZeilen(row.text) : []), [row?.text]);
+  const sprecher = useMemo(() => [...new Set(zeilen.map((z) => z.wer).filter(Boolean))], [zeilen]);
+  const farbe = (wer) => PALETTE[sprecher.indexOf(wer) % PALETTE.length];
+  const woerter = q.trim().toLowerCase().split(/\s+/).filter((w) => w.length > 1);
+  const treffer = woerter.length ? zeilen.filter((z) => woerter.every((w) => `${z.wer} ${z.text}`.toLowerCase().includes(w))) : zeilen;
+  // Treffer antippen: Suche leeren und die Stelle im ganzen Transkript zeigen
+  useEffect(() => {
+    if (springe === null) return;
+    const el = listRef.current?.querySelector(`[data-zeile="${springe}"]`);
+    if (el) {
+      el.scrollIntoView({ block: 'center' });
+      el.classList.add('tr-flash');
+      setTimeout(() => el.classList.remove('tr-flash'), 1600);
+    }
+    setSpringe(null);
+  }, [springe]);
+
+  async function speichern(text, quelle) {
+    setBusy(true);
+    try {
+      setRow(await db.upsert('meeting_transkripte', { id: m.id, text, quelle }, 'id'));
+      return true;
+    } catch (e) { actions.fail(e); return false; } finally { setBusy(false); }
+  }
+  async function bearbeitet(e) {
+    e.preventDefault();
+    const text = edit.trim();
+    if (!text) return;
+    if (await speichern(text, row?.quelle || 'manuell')) {
+      setEdit(null); setAuf(true);
+      actions.notify(row ? tr('Transkript gespeichert.') : tr('Transkript eingefügt.'));
+    }
+  }
+  // „Speaker 1“ heißt in allen Zeilen anders
+  async function umbenennen(e) {
+    e.preventDefault();
+    const alt = umb.alt;
+    const neu = umb.neu.replace(/[()\n]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!neu || neu === alt) { setUmb(null); return; }
+    const text = row.text.split('\n').map((l) => {
+      const z = l.trim().match(TR_ZEILE);
+      return z && z[1] === alt ? `${neu} (${z[2]}): ${z[3]}` : l;
+    }).join('\n');
+    if (await speichern(text, row.quelle)) {
+      setUmb(null);
+      actions.notify(tr('„{alt}“ heißt jetzt „{neu}“.', { alt, neu }));
+    }
+  }
+  async function entfernen() {
+    const v = await actions.ask({
+      title: tr('Transkript entfernen?'),
+      text: tr('Das Transkript wird aus dem CRM gelöscht. Das Meeting und die Zusammenfassung bleiben.'),
+      buttons: [{ label: tr('Abbrechen'), value: 'cancel', kind: 'ghost' }, { label: tr('Entfernen'), value: 'weg', kind: 'danger' }],
+    });
+    if (v !== 'weg') return;
+    try { await db.remove('meeting_transkripte', m.id); setRow(null); setAuf(false); } catch (e) { actions.fail(e); }
+  }
+  const kopieren = () => navigator.clipboard.writeText(row.text)
+    .then(() => actions.notify(tr('Transkript kopiert.'))).catch(() => actions.notify(tr('Kopieren ging nicht.')));
+
+  if (row === undefined) return null;
+  const quelle = row ? (row.quelle === 'fireflies' ? tr('aus Fireflies') : tr('von Hand eingefügt')) : '';
+  const datalistId = `tr-namen-${m.id}`;
+
+  return html`<section class="notes transkript">
+    <h3>${tr('Transkript')}
+      ${row && edit === null && html`<button type="button" class="btn sm tr-toggle" aria-expanded=${auf} onClick=${() => setAuf(!auf)}>
+        ${auf ? tr('Ausblenden') : tr('Anzeigen')}</button>`}</h3>
+    ${row && edit === null && html`<p class="meta">${zeilen.length === 1 ? tr('1 Redebeitrag') : tr('{n} Redebeiträge', { n: zeilen.length.toLocaleString(locale()) })}${sprecher.length ? ` · ${sprecher.length === 1 ? tr('1 Sprecher') : tr('{n} Sprecher', { n: sprecher.length })}` : ''} · ${quelle}</p>`}
+    ${!row && edit === null && html`<p class="muted small">${tr('Zu diesem Meeting gibt es kein Transkript.')}
+      <button type="button" class="btn link sm" onClick=${() => setEdit('')}>${tr('Transkript einfügen')}</button></p>`}
+    ${edit !== null && html`<form class="tr-edit" onSubmit=${bearbeitet}>
+      <textarea rows="12" value=${edit} onInput=${(e) => setEdit(e.target.value)} aria-label=${tr('Transkript')}
+        placeholder=${tr('Transkript hier einfügen')}></textarea>
+      <p class="muted small">${tr('Am besten eine Zeile je Redebeitrag als „Name (12:34): Gesagtes“. Andere Formate gehen auch, dann ohne Sprecher.')}</p>
+      <div class="form-actions"><span class="spacer"></span>
+        <button type="button" class="btn ghost" onClick=${() => setEdit(null)}>${tr('Abbrechen')}</button>
+        <button type="submit" class="btn primary" disabled=${busy || !edit.trim()}>${tr('Speichern')}</button></div>
+    </form>`}
+    ${row && auf && edit === null && html`
+      <div class="tr-tools">
+        <input type="search" class="tr-suche" value=${q} onInput=${(e) => setQ(e.target.value)}
+          placeholder=${tr('Im Transkript suchen')} aria-label=${tr('Im Transkript suchen')} />
+        ${woerter.length > 0 && html`<span class="muted small tr-zahl">${treffer.length === 1 ? tr('1 Treffer') : tr('{n} Treffer', { n: treffer.length })}</span>`}
+        <span class="spacer"></span>
+        <button type="button" class="btn ghost sm" onClick=${kopieren}>${tr('Kopieren')}</button>
+        <button type="button" class="btn ghost sm" onClick=${() => setEdit(row.text)}>${tr('Bearbeiten')}</button>
+        <button type="button" class="btn ghost sm danger" onClick=${entfernen}>${tr('Entfernen')}</button>
+      </div>
+      ${sprecher.length > 0 && html`<div class="tr-sprecher">
+        ${sprecher.map((s) => (umb?.alt === s
+    ? html`<form class="tr-umb" key=${s} onSubmit=${umbenennen}>
+            <input ref=${umbRef} list=${datalistId} value=${umb.neu} onInput=${(e) => setUmb({ ...umb, neu: e.target.value })}
+              onKeyDown=${(e) => { if (e.key === 'Escape') { e.stopPropagation(); setUmb(null); } }}
+              placeholder=${tr('Name')} aria-label=${tr('Neuer Name für {name}', { name: s })} />
+            <button type="submit" class="btn sm primary" disabled=${busy}>${tr('Übernehmen')}</button>
+            <button type="button" class="btn ghost sm" onClick=${() => setUmb(null)}>${tr('Abbrechen')}</button>
+          </form>`
+    : html`<button type="button" class="chip tr-chip" key=${s} style=${`--sc:${farbe(s)}`} title=${tr('Umbenennen')}
+            onClick=${() => setUmb({ alt: s, neu: PLATZHALTER_SPRECHER.test(s) ? '' : s })}>${s}<${Icon} n="edit" /></button>`))}
+        <datalist id=${datalistId}>${namen.map((n) => html`<option key=${n} value=${n} />`)}</datalist>
+      </div>
+      ${sprecher.some((s) => PLATZHALTER_SPRECHER.test(s)) && !umb && html`<p class="muted small">${tr('Fireflies kennt nicht jeden Namen. Tippe auf „Speaker 1“ und trage ein, wer das war.')}</p>`}`}
+      <div class="tr-list" ref=${listRef}>
+        ${treffer.map((z) => html`<div key=${z.i} data-zeile=${z.i} style=${z.wer ? `--sc:${farbe(z.wer)}` : ''}
+            class=${'tr-zeile' + (z.wer ? '' : ' ohne') + (woerter.length ? ' klickbar' : '')}
+            onClick=${woerter.length ? () => { setQ(''); setSpringe(z.i); } : undefined}>
+          ${z.wer && html`<div class="tr-kopf"><span class="tr-wer">${z.wer}</span><span class="tr-zeit">${z.zeit}</span></div>`}
+          <p>${markiere(z.text, woerter)}</p>
+        </div>`)}
+        ${woerter.length > 0 && treffer.length === 0 && html`<p class="muted small">${tr('Nichts gefunden.')}</p>`}
+      </div>
+      ${woerter.length > 0 && treffer.length > 0 && html`<p class="muted small">${tr('Eine Stelle antippen zeigt sie im ganzen Transkript.')}</p>`}`}
+  </section>`;
+}
+
 function MeetingSheet({ meeting: m }) {
-  const { idx, projects, persons, cards, stages, actions, session } = useApp();
+  const { idx, projects, persons, cards, stages, actions, session, users, me } = useApp();
   const [full, setFull] = useState(null);
   const [items, setItems] = useState([]);
   const [title, setTitle] = useState(m?.title || '');
@@ -5321,6 +5471,8 @@ function MeetingSheet({ meeting: m }) {
         ${long && html`<button class="btn link sm" onClick=${() => setOpen(!open)}>${open ? tr('Weniger anzeigen') : tr('Ganze Zusammenfassung anzeigen')}</button>`}`}
       ${firefliesUrl && html`<p class="meta fireflies-link"><a href=${firefliesUrl} target="_blank" rel="noopener">${tr('Aufnahme in Fireflies öffnen')}</a> ${tr('(ältere Aufnahmen hat Fireflies teils schon gelöscht)')}</p>`}
     </section>
+    <${MeetingTranskript} m=${m}
+      namen=${[...new Set([...linked.map((x) => x.p.name), ...extra, users.find((u) => u.email?.toLowerCase() === me)?.name].filter(Boolean))]} />
     <div class="form-actions"><span class="spacer"></span>
       <button type="button" class="btn ghost danger" onClick=${del}>${tr('Meeting löschen')}</button></div>
   <//>`;

@@ -7,7 +7,7 @@ export function demoSeed() {
   const id = () => ++seq;
   const s = {
     projects: [], stages: [], organizations: [], persons: [], cards: [], notes: [],
-    meetings: [], meeting_persons: [], emails: [], email_persons: [], events: [], event_persons: [], card_shares: [],
+    meetings: [], meeting_persons: [], meeting_transkripte: [], emails: [], email_persons: [], events: [], event_persons: [], card_shares: [],
     project_shares: [], card_events: [], card_seen: [], aktivitaeten: [], verkauf: [], mail_spuren: [],
   };
 
@@ -112,13 +112,27 @@ export function demoSeed() {
     };
     s.meetings.push(m);
     people.forEach((p) => s.meeting_persons.push({ id: id(), meeting_id: m.id, person_id: p.id }));
+    return m;
   };
   // „Alex Demo“ ist der Demo-Nutzer (demo@beispiel.de), seine Action Items gelten als eigene
-  meeting('Abstimmung Kundenportal', 'Vertrieb', 1, 25, [anna], ['Lisa Beispielfrau'],
+  const portal = meeting('Abstimmung Kundenportal', 'Vertrieb', 1, 25, [anna], ['Lisa Beispielfrau'],
     '<ul><li><strong>Bedarf:</strong> Musterfirma sucht einen Partner für ihr Kundenportal.</li>'
     + '<li><strong>Preise:</strong> Angebot bis Ende des Monats.</li></ul>'
     + '<h2>Action Items</h2><h3>Alex Demo</h3><ul><li>Angebot schreiben</li><li>Referenzliste schicken</li></ul>'
     + '<h3>Anna Beispiel</h3><ul><li>Nutzerzahlen der letzten Monate senden</li></ul>');
+  // Transkript wie aus Fireflies (v85): „Speaker 2“ lässt sich in der App umbenennen
+  s.meeting_transkripte.push({
+    id: portal.id, owner: 'demo@beispiel.de', quelle: 'fireflies', created_at: ago(1), updated_at: ago(1),
+    text: [
+      'Alex Demo (0:04): Hallo zusammen, schön, dass es heute klappt.',
+      'Anna Beispiel (0:09): Gern. Wir wollen unser Kundenportal neu aufsetzen und suchen dafür einen Partner.',
+      'Alex Demo (0:21): Wie viele Nutzer habt ihr im Moment?',
+      'Anna Beispiel (0:26): Etwa 1.200 aktive im Monat. Die genauen Zahlen der letzten Monate schicke ich dir.',
+      'Speaker 2 (0:41): Für uns ist wichtig, dass die Rechnungen im Portal liegen.',
+      'Alex Demo (0:48): Das geht. Ich schreibe euch ein Angebot bis Ende des Monats und lege eine Referenzliste bei.',
+      'Anna Beispiel (1:02): Passt, beim Preis haben wir einen Rahmen, den nenne ich dir nach der Freigabe.',
+    ].join('\n'),
+  });
   meeting('Partnerschaft Süd', 'Kooperationen', 6, 40, [david], [],
     '<ul><li><strong>Kapazität:</strong> 12 Mitarbeitende, Ausbau im Frühjahr geplant.</li>'
     + '<li><strong>Vertrag:</strong> Entwurf geht bis Freitag raus.</li></ul>');

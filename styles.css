@@ -358,6 +358,38 @@ h1, h2, h3 { line-height: 1.2; letter-spacing: -0.015em; }
 .card-labels .chip { padding: 1px 7px; font-size: 11.5px; }
 .note-body.clamped.tall { max-height: 380px; }
 .fireflies-link { margin-top: 12px; }
+/* Transkript am Meeting (v85) */
+.transkript .tr-toggle { margin-left: auto; }
+.transkript > .meta { margin: -4px 0 8px; }
+.tr-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 4px 0 10px; }
+.tr-suche, .tr-umb input, .tr-edit textarea {
+  border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface); color: var(--text); font: 14px var(--font);
+}
+.tr-suche { flex: 1 1 220px; min-width: 0; height: 36px; padding: 0 12px; }
+.tr-suche:focus, .tr-umb input:focus, .tr-edit textarea:focus { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.tr-zahl { white-space: nowrap; }
+@media (max-width: 520px) { .tr-suche { flex-basis: 100%; } }
+.tr-sprecher { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
+.tr-chip { cursor: pointer; border-left: 3px solid var(--sc, var(--border)); }
+.tr-chip:hover { border-color: var(--sc, var(--gold)); }
+.tr-chip .ico { width: 12px; height: 12px; opacity: .6; }
+.tr-umb { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.tr-umb input { width: 220px; max-width: 100%; height: 32px; padding: 0 10px; }
+.tr-list {
+  max-height: min(65vh, 620px); overflow: auto; overscroll-behavior: contain;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); padding: 4px 0;
+}
+.tr-zeile { padding: 7px 12px 7px 11px; border-left: 3px solid var(--sc, transparent); margin: 2px 0; transition: background .3s; }
+.tr-zeile.ohne { border-left-color: transparent; }
+.tr-zeile.klickbar { cursor: pointer; }
+.tr-zeile.klickbar:hover { background: var(--surface); }
+.tr-zeile.tr-flash { background: color-mix(in srgb, var(--gold) 22%, transparent); }
+.tr-kopf { display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; margin-bottom: 1px; }
+.tr-wer { font-weight: 600; }
+.tr-zeit { color: var(--muted); font-variant-numeric: tabular-nums; }
+.tr-zeile p { margin: 0; font-size: 14px; line-height: 1.5; text-wrap: pretty; overflow-wrap: anywhere; }
+.tr-zeile mark, .tr-list mark { background: color-mix(in srgb, var(--gold) 38%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
+.tr-edit textarea { width: 100%; min-height: 220px; padding: 10px 12px; font: 13.5px/1.5 var(--font); resize: vertical; }
 .action-items h3 { flex-wrap: wrap; }
 .ai-all { margin-left: auto; }
 .action-item { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; border-top: 1px solid var(--border); }

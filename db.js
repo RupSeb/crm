@@ -292,7 +292,7 @@ const KEY = 'crm-demo-v13';
 const TABLES = ['projects', 'stages', 'organizations', 'persons', 'cards', 'notes', 'meetings', 'meeting_persons',
   'emails', 'email_persons', 'events', 'event_persons', 'card_shares', 'project_shares', 'card_events', 'card_seen',
   'nachfass_aus', 'nutzer_gesehen', 'nutzer_einstellungen', 'aktivitaeten', 'verkauf',
-  'kampagnen', 'kampagne_schritte', 'kampagne_kontakte', 'sperrliste', 'angeheftet', 'kampagne_versand', 'mail_vorlagen'];
+  'kampagnen', 'kampagne_schritte', 'kampagne_kontakte', 'sperrliste', 'angeheftet', 'kampagne_versand', 'mail_vorlagen', 'meeting_transkripte'];
 // Zum Ausprobieren der Gast-Ansicht: ?demo&gast in der Adresse
 const DEMO_GUEST = new URLSearchParams(location.search).has('gast');
 const DEMO_USERS = [
@@ -834,7 +834,10 @@ const demo = {
       s.email_persons = s.email_persons.filter((l) => l.person_id !== id);
     }
     if (table === 'organizations') { unlink('persons', 'org_id'); unlink('cards', 'org_id'); unlink('notes', 'org_id'); }
-    if (table === 'meetings') s.meeting_persons = s.meeting_persons.filter((l) => l.meeting_id !== id);
+    if (table === 'meetings') {
+      s.meeting_persons = s.meeting_persons.filter((l) => l.meeting_id !== id);
+      s.meeting_transkripte = s.meeting_transkripte.filter((x) => x.id !== id);
+    }
     if (table === 'kampagnen') {
       s.kampagne_schritte = s.kampagne_schritte.filter((x) => x.kampagne_id !== id);
       s.kampagne_kontakte = s.kampagne_kontakte.filter((x) => x.kampagne_id !== id);
