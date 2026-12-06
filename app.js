@@ -666,72 +666,67 @@ const TAB_OF = {
   meetings: 'meetings', meeting: 'meetings', kontakte: 'kontakte', kontakt: 'kontakte', firmen: 'firmen', firma: 'firmen',
   kampagnen: 'kampagnen', kampagne: 'kampagnen',
 };
-// Reiter oben (v87): Was nicht in die Leiste passt, wandert in „Mehr“, statt umzubrechen oder über den Rand zu laufen.
-// Gemessen wird an einer unsichtbaren Kopie, damit Übersetzungen und Zähler mitzählen. Der offene Reiter bleibt immer sichtbar.
-const NAV_VORRANG = ['heute', 'board', 'postfach', 'kalender', 'sales', 'kampagnen', 'kontakte', 'meetings', 'firmen'];
-function TopNav({ tabs, tab, countMark, navCount }) {
-  const navRef = useRef(null);
-  const messRef = useRef(null);
-  const wrapRef = useRef(null);
-  const [sichtbar, setSichtbar] = useState(null); // null heißt: alle passen
-  const [auf, setAuf] = useState(false);
-  const keys = tabs.map(([key]) => key).join(',');
-  const zaehler = tabs.map(([key]) => navCount[key]?.[0] || 0).join(',');
-  useLayoutEffect(() => {
-    const nav = navRef.current, mess = messRef.current;
-    if (!nav || !mess) return undefined;
-    const rechnen = () => {
-      const platz = nav.clientWidth;
-      if (!platz) return; // Handy: Leiste ist ausgeblendet, dort gibt es unten „Mehr“
-      const alle = keys.split(',');
-      const kinder = [...mess.children];
-      const gap = parseFloat(getComputedStyle(mess).columnGap) || 0;
-      const breite = {};
-      alle.forEach((k, i) => { breite[k] = kinder[i].getBoundingClientRect().width; });
-      const mehrB = kinder[alle.length].getBoundingClientRect().width;
-      const summe = (ks) => ks.reduce((s, k) => s + breite[k], 0) + Math.max(ks.length - 1, 0) * gap;
-      if (summe(alle) <= platz) { setSichtbar(null); return; }
-      const drin = alle.includes(tab) ? [tab] : [];
-      for (const k of NAV_VORRANG.filter((x) => alle.includes(x) && x !== tab)) {
-        if (summe([...drin, k]) + gap + mehrB > platz) break;
-        drin.push(k);
-      }
-      setSichtbar(alle.filter((k) => drin.includes(k)).join(','));
-    };
-    rechnen();
-    const ro = new ResizeObserver(rechnen);
-    ro.observe(nav);
-    for (const el of mess.children) ro.observe(el);
-    return () => ro.disconnect();
-  }, [keys, tab, zaehler]);
-  useEffect(() => {
-    if (!auf) return undefined;
-    const zu = (e) => { if (!wrapRef.current?.contains(e.target)) setAuf(false); };
-    const esc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); setAuf(false); } };
-    document.addEventListener('pointerdown', zu);
-    document.addEventListener('keydown', esc, true);
-    return () => { document.removeEventListener('pointerdown', zu); document.removeEventListener('keydown', esc, true); };
-  }, [auf]);
-  const zeigen = sichtbar === null ? null : sichtbar.split(',');
-  const versteckt = zeigen ? tabs.filter(([key]) => !zeigen.includes(key)) : [];
-  const punkt = versteckt.find(([key]) => (navCount[key]?.[0] || 0) > 0);
-  return html`<nav class="topnav" ref=${navRef}>
-    ${tabs.filter(([key]) => !zeigen || zeigen.includes(key)).map(([key, label, , href]) => html`<a key=${key} href=${href}
-      class=${'tn-l' + (tab === key ? ' on' : '')}>${label}${countMark(key)}</a>`)}
-    ${versteckt.length > 0 && html`<div class="tn-mehr-wrap" ref=${wrapRef}>
-      <button type="button" class=${'tn-l tn-mehr' + (auf ? ' auf' : '')} aria-expanded=${auf} onClick=${() => setAuf(!auf)}>
-        ${tr('Mehr')}${punkt && html`<span class=${'tn-punkt ' + (navCount[punkt[0]][2] || '')} title=${navCount[punkt[0]][1]}></span>`}<${Icon} n="down" />
-      </button>
-      ${auf && html`<div class="tn-menue">
-        ${versteckt.map(([key, label, icon, href]) => html`<a key=${key} href=${href} class=${tab === key ? 'on' : ''}
-          onClick=${() => setAuf(false)}><${Icon} n=${icon} /><span>${label}</span>${countMark(key)}</a>`)}
-      </div>`}
-    </div>`}
-    <div class="tn-mess" ref=${messRef} aria-hidden="true">
-      ${tabs.map(([key, label]) => html`<span key=${key} class="tn-l">${label}${countMark(key)}</span>`)}
-      <span class="tn-l tn-mehr">${tr('Mehr')}<span class="tn-punkt"></span><${Icon} n="down" /></span>
+// Seitenleiste am Computer (v88, Entwurf vom 06.12.2026): ersetzt die Reiter oben. Jede Pipeline steht einzeln darin,
+// mit ihrer Farbe und der Zahl offener Deals. Zwischen 761 und 1100 Pixeln Breite bleiben nur die Symbole stehen.
+// Am Handy bleibt es wie bisher: oben Logo und Lupe, unten die Leiste mit „Mehr“.
+const SB_HAUPT = ['heute', 'postfach', 'kalender', 'meetings', 'sales', 'kampagnen'];
+const SB_DATEN = ['kontakte', 'firmen'];
+const IST_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
+const sucheOeffnen = () => dispatchEvent(new CustomEvent('crm-suche'));
+function Sidebar({ tabs, tab, navCount, boardProjekt }) {
+  const { projects, cards, idx, actions, me, isGuest } = useApp();
+  const offen = useMemo(() => {
+    const m = new Map();
+    for (const c of cards) if (!c.archived && !idx.stage.get(c.stage_id)?.is_done) m.set(c.project_id, (m.get(c.project_id) || 0) + 1);
+    return m;
+  }, [cards, idx]);
+  const zahl = (key) => {
+    const [n, title, cls] = navCount[key] || [];
+    return n > 0 && html`<span class=${'sb-n ' + (cls === 'warn' ? 'warn' : 'neu')} title=${title}>${n > 99 ? '99+' : n}</span>`;
+  };
+  const link = ([key, label, icon, href]) => html`<a key=${key} href=${href} class=${'sb-i' + (tab === key ? ' on' : '')}
+    title=${label} aria-current=${tab === key ? 'page' : undefined}><${Icon} n=${icon} /><span class="sb-t">${label}</span>${zahl(key)}</a>`;
+  const reiter = (keys) => keys.map((k) => tabs.find(([key]) => key === k)).filter(Boolean).map(link);
+  async function neuePipeline() {
+    const name = prompt(tr('Name der neuen Pipeline:'));
+    if (!name?.trim()) return;
+    try {
+      const p = await actions.addProject(name.trim(), projects.length);
+      go(`#/board/${p.id}`);
+    } catch { /* Meldung kommt über fail */ }
+  }
+  const ich = idx.userName.get(me) || me.split('@')[0];
+  return html`<aside class="sidebar" aria-label=${tr('Navigation')}>
+    <a class="sb-brand" href=${isGuest ? '#/geteilt' : '#/heute'} title=${APP_NAME}><${BrandMark} /><span class="brand-name">${APP_NAME}</span></a>
+    ${!isGuest && html`<button type="button" class="sb-suche" onClick=${sucheOeffnen} title=${tr('Suchen in Deals, Kontakten, Firmen und Meetings')}>
+      <${Icon} n="search" /><span class="sb-t">${tr('Suchen')}</span><kbd>${IST_MAC ? '⌘' : tr('Strg')} K</kbd></button>`}
+    <nav class="sb-nav">
+      ${isGuest ? tabs.map(link) : html`
+        ${reiter(SB_HAUPT)}
+        <div class="sb-label"><span class="sb-t">${tr('Pipelines')}</span>
+          <button type="button" class="sb-plus" onClick=${neuePipeline} title=${tr('Pipeline anlegen')} aria-label=${tr('Pipeline anlegen')}><${Icon} n="plus" /></button></div>
+        ${projects.map((p) => {
+          const fremd = !idx.ownsProject(p.id);
+          const von = fremd && tr('Geteilt von {0}', { 0: idx.userName.get(idx.ownerOf(p.id)) || idx.ownerOf(p.id) });
+          const n = offen.get(p.id) || 0;
+          return html`<a key=${'p' + p.id} href=${`#/board/${p.id}`} style=${pcs(p)}
+            class=${'sb-i sb-pipe' + (tab === 'board' && boardProjekt === p.id ? ' on' : '')}
+            title=${[p.name, von, n && tr('{n} offen', { n })].filter(Boolean).join(' · ')}
+            aria-current=${tab === 'board' && boardProjekt === p.id ? 'page' : undefined}>
+            <span class="sb-pq" data-l=${String(p.name || '?').trim().charAt(0).toUpperCase()}></span><span class="sb-t">${p.name}</span>
+            ${fremd && html`<span class="sb-geteilt"><${Icon} n="share" /></span>`}
+            ${n > 0 && html`<span class="sb-n">${n}</span>`}</a>`;
+        })}
+        <div class="sb-label"><span class="sb-t">${tr('Daten')}</span></div>
+        ${reiter(SB_DATEN)}`}
+    </nav>
+    <div class="sb-fuss">
+      <${Avatar} name=${ich} />
+      <span class="sb-t sb-wer" title=${me}>${ich}</span>
+      ${DEMO && html`<span class="badge demo">${tr('Demo')}</span>`}
+      <a class="icon-btn" href="#/einstellungen" title=${tr('Einstellungen')} aria-label=${tr('Einstellungen')}><${Icon} n="settings" /></a>
     </div>
-  </nav>`;
+  </aside>`;
 }
 
 // Meetings ohne die (langen) Zusammenfassungen laden, die kommen erst beim Öffnen.
@@ -1413,18 +1408,23 @@ function Main({ session }) {
     return n > 0 && html`<span class=${'nav-count ' + cls} title=${title} aria-label=${title}>${n > 99 ? '99+' : n}</span>`;
   };
 
+  // Welche Pipeline gerade offen ist, so wie das Board sie bestimmt: aus dem Link, sonst die zuletzt gewählte
+  const boardProjekt = tab !== 'board' ? null : (ctx.projects.find((p) => p.id === Number(bg[1]))
+    || ctx.projects.find((p) => p.id === Number(ls.get('crm-project'))) || ctx.projects[0])?.id ?? null;
+
   return html`<${Ctx.Provider} value=${ctx}>
-    <div class=${'shell' + (isGuest ? ' guest' : '')}>
-      <header class="topbar">
+    <div class=${'shell' + (isGuest ? ' guest' : '') + (isMobile ? '' : ' mit-leiste')}>
+      ${!isMobile && html`<${Sidebar} tabs=${tabs} tab=${tab} navCount=${navCount} boardProjekt=${boardProjekt} />`}
+      ${isMobile && html`<header class="topbar">
         <a class="brand" href=${isGuest ? '#/geteilt' : '#/heute'}><${BrandMark} /><span class="brand-name">${APP_NAME}</span></a>
-        ${!isGuest && html`<${GlobalSearch} />`}
-        <${TopNav} tabs=${tabs} tab=${tab} countMark=${countMark} navCount=${navCount} />
         <div class="topbar-end">
+          ${!isGuest && html`<button type="button" class="icon-btn" onClick=${sucheOeffnen} title=${tr('Suchen')} aria-label=${tr('Suchen')}><${Icon} n="search" /></button>`}
           ${DEMO && html`<span class="badge demo">${tr('Demo')}</span>`}
           <a class="icon-btn" href="#/einstellungen" title=${tr('Einstellungen')} aria-label=${tr('Einstellungen')}><${Icon} n="settings" /></a>
         </div>
-      </header>
+      </header>`}
       <main class="main">${page}</main>
+      ${!isGuest && html`<${SuchPalette} />`}
       <nav class="tabbar">
         ${(isGuest ? tabs : tabs.filter(([key]) => TABS_HANDY.includes(key))).map(([key, label, icon, href]) => html`<a key=${key} href=${href}
           class=${tab === key ? 'on' : ''} onClick=${() => setMehr(false)}><span class="tab-ico"><${Icon} n=${icon} />${countMark(key)}</span><span>${label}</span></a>`)}
@@ -1454,7 +1454,8 @@ function Main({ session }) {
 // „action“ steht oben rechts im Kopf (z. B. Speichern).
 // Offene Fenster übereinander (z. B. ein Deal über dem Archiv): Escape schließt nur das oberste.
 const sheetStack = [];
-function Sheet({ title, onClose, action, children }) {
+// „seite“ (v88): am Computer als Seitenfenster von rechts, das Board bleibt abgedunkelt dahinter sichtbar. Am Handy wie immer ganz.
+function Sheet({ title, onClose, action, seite, children }) {
   // Escape soll immer das aktuelle onClose nehmen, nicht das vom ersten Anzeigen
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -1472,8 +1473,8 @@ function Sheet({ title, onClose, action, children }) {
       if (!sheetStack.length) document.body.classList.remove('noscroll');
     };
   }, []);
-  return html`<div class="overlay">
-    <div class="sheet" role="dialog" aria-modal="true" aria-label=${title}>
+  return html`<div class=${'overlay' + (seite ? ' seite' : '')}>
+    <div class=${'sheet' + (seite ? ' seite' : '')} role="dialog" aria-modal="true" aria-label=${title}>
       <div class="sheet-head">
         <button class="icon-btn" onClick=${onClose} aria-label=${tr('Schließen')}><${Icon} n="back" /></button>
         <h2>${title}</h2>
@@ -1867,7 +1868,7 @@ function ProjekteSettings() {
           ${busy === p.id ? '…' : p.archiviert ? tr('Zurückholen') : tr('Archivieren')}</button>
       </span>
     </div>`)}
-    <p class="muted small">${tr('Eine archivierte Pipeline steht in keiner Auswahl mehr. Ihre Deals bleiben über die Suche oben, bei Kontakt und Firma und in Sales auffindbar.')}</p>
+    <p class="muted small">${tr('Eine archivierte Pipeline steht in keiner Auswahl mehr. Ihre Deals bleiben über die Suche, bei Kontakt und Firma und in Sales auffindbar.')}</p>
   </div>`;
 }
 
@@ -2137,109 +2138,185 @@ function SearchBox({ value, onInput, placeholder }) {
     <input type="search" placeholder=${placeholder} value=${value} onInput=${(e) => onInput(e.target.value)} /></label>`;
 }
 
-// Suche oben in der Leiste (Wunsch 08.11.2026, ersetzt das Feld „Was steht an?“ der Kachel): immer sichtbar, über Deals,
-// Kontakte, Firmen und Meetings. Unten in der Liste „+ als Aufgabe anlegen“ und „in den Mails suchen“.
-// Strg+K oder / springt hinein, Pfeile wählen, Enter öffnet, Escape leert.
-function GlobalSearch() {
+// Suche als Fenster in der Mitte (v88, ersetzt das Feld oben in der Leiste): Strg+K, / oder „Suchen“ in der Seitenleiste
+// öffnet sie, am Handy die Lupe. Treffer stehen in Gruppen, dazu „als Deal anlegen“ und „in den Mails suchen“.
+// Ohne Eingabe bietet sie Neues zum Anlegen und die Bereiche an. Pfeile wählen, Enter öffnet, Escape leert erst und schließt dann.
+function SuchPalette() {
   const { cards, persons, organizations, meetings, projects, stages, idx, actions, isMobile } = useApp();
+  const [auf, setAuf] = useState(false);
   const [q, setQ] = useState('');
-  const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
-  // Am Handy erst eine Lupe, angetippt liegt die Suche über der ganzen Leiste (v75)
-  const [mobilAuf, setMobilAuf] = useState(false);
   const ref = useRef(null);
-  useEffect(() => { if (mobilAuf) ref.current?.focus(); }, [mobilAuf]);
-  const mobilZu = () => { setMobilAuf(false); setQ(''); setOpen(false); };
+  const listRef = useRef(null);
+  const vorher = useRef(null);
+  const aufRef = useRef(false);
+  aufRef.current = auf;
+  // Nur Setter und Refs, damit die Tastenkürzel unten mit der ersten Fassung auskommen
+  const zu = (fokusZurueck) => {
+    setAuf(false); setQ(''); setActive(0);
+    const el = vorher.current;
+    vorher.current = null;
+    if (fokusZurueck && el?.focus && document.contains(el)) setTimeout(() => el.focus(), 0);
+  };
   useEffect(() => {
+    const oeffnen = () => {
+      if (aufRef.current) { ref.current?.focus(); return; }
+      vorher.current = document.activeElement;
+      setQ(''); setActive(0); setAuf(true);
+    };
     const onKey = (e) => {
       const el = document.activeElement;
       const typing = /^(input|textarea|select)$/i.test(el?.tagName || '') || el?.isContentEditable;
-      if ((e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey)) || (e.key === '/' && !typing)) {
+      if (e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey) && !e.altKey) {
         e.preventDefault();
-        ref.current?.focus();
-        setOpen(true);
+        if (aufRef.current) zu(true); else oeffnen();
+      } else if (e.key === '/' && !typing && !aufRef.current) {
+        e.preventDefault();
+        oeffnen();
+      } else if (e.key === 'Escape' && aufRef.current) {
+        e.stopPropagation();
+        zu(true);
       }
     };
     addEventListener('keydown', onKey);
-    return () => removeEventListener('keydown', onKey);
+    addEventListener('crm-suche', oeffnen);
+    return () => { removeEventListener('keydown', onKey); removeEventListener('crm-suche', oeffnen); };
   }, []);
+  // Wie ein Sheet: meldet sich oben auf dem Stapel an, damit Escape nicht das Fenster darunter schließt
+  useLayoutEffect(() => {
+    if (!auf) return undefined;
+    const ich = {};
+    sheetStack.push(ich);
+    document.body.classList.add('noscroll');
+    ref.current?.focus();
+    return () => {
+      const i = sheetStack.indexOf(ich);
+      if (i >= 0) sheetStack.splice(i, 1);
+      if (!sheetStack.length) document.body.classList.remove('noscroll');
+    };
+  }, [auf]);
+  useEffect(() => { listRef.current?.querySelector('.pal-i.on')?.scrollIntoView({ block: 'nearest' }); }, [active]);
   const t = q.trim();
   const ziel = useMemo(() => {
     const saved = Number(ls.get('crm-quick-project'));
     return projects.find((p) => p.id === saved) || projects.find((p) => norm(p.name) === 'allgemein') || projects[0];
   }, [projects]);
-  const hits = useMemo(() => {
-    if (t.length < 2) return [];
+  const zielSpalte = useMemo(() => {
+    if (!ziel) return null;
+    const cols = stages.filter((s) => s.project_id === ziel.id).sort(bySort);
+    return cols.find((s) => stageKind(s) === 'todo') || cols[0] || null;
+  }, [ziel, stages]);
+  const optionen = useMemo(() => {
+    if (!auf) return [];
     const out = [];
-    const done = (c) => (c.archived ? 2 : idx.stage.get(c.stage_id)?.is_done ? 1 : 0);
-    cards.filter((c) => matches(t, c.title, c.labels || [], idx.person.get(c.person_id)?.name, idx.org.get(c.org_id)?.name))
-      .sort((a, b) => done(a) - done(b) || byUpdatedDesc(a, b)).slice(0, 6)
-      .forEach((c) => out.push({ key: 'c' + c.id, icon: 'board', label: c.title, href: `#/karte/${c.id}`,
-        sub: [idx.project.get(c.project_id)?.name, stageLabel(idx.stage.get(c.stage_id)?.name), c.archived ? tr('archiviert') : ''].filter(Boolean).join(' · ') }));
-    persons.filter((p) => matches(t, p.name, p.emails, p.phones, idx.org.get(p.org_id)?.name)).sort(byUpdatedDesc).slice(0, 5)
-      .forEach((p) => out.push({ key: 'p' + p.id, icon: 'person', label: p.name, href: `#/kontakt/${p.id}`,
-        sub: [idx.org.get(p.org_id)?.name, p.emails?.[0]].filter(Boolean).join(' · ') }));
-    organizations.filter((o) => matches(t, o.name, o.website)).sort(byUpdatedDesc).slice(0, 4)
-      .forEach((o) => out.push({ key: 'o' + o.id, icon: 'building', label: o.name, href: `#/firma/${o.id}`, sub: o.website || tr('Firma') }));
-    meetings.filter((m) => matches(t, m.title)).sort(byHeldDesc).slice(0, 3)
-      .forEach((m) => out.push({ key: 'm' + m.id, icon: 'mic', label: m.title, href: `#/meeting/${m.id}`,
-        sub: [shortDate(m.held_at), idx.project.get(m.project_id)?.name].filter(Boolean).join(' · ') }));
+    const add = (gruppe, o) => out.push({ gruppe, ...o });
+    const bereiche = [...TABS.filter(([k]) => k !== 'board').map(([k, label, icon, href]) => ({ key: 'b-' + k, icon, label, href })),
+      ...projects.map((p) => ({ key: 'b-p' + p.id, icon: 'board', label: p.name, sub: tr('Pipeline'), href: `#/board/${p.id}`, farbe: pcs(p) })),
+      { key: 'b-einstellungen', icon: 'settings', label: tr('Einstellungen'), href: '#/einstellungen' }];
+    if (!t) {
+      const neu = tr('Neu anlegen');
+      if (ziel && zielSpalte) add(neu, { key: 'n-deal', icon: 'plus', label: tr('Neuer Deal'), sub: tr('in {name}', { name: ziel.name }), href: `#/karte/neu?projekt=${ziel.id}&spalte=${zielSpalte.id}` });
+      add(neu, { key: 'n-kontakt', icon: 'person', label: tr('Neuer Kontakt'), href: '#/kontakte/neu' });
+      add(neu, { key: 'n-firma', icon: 'building', label: tr('Neue Firma'), href: '#/firmen/neu' });
+      add(neu, { key: 'n-termin', icon: 'calendar', label: tr('Neuer Termin'), href: '#/termin/neu' });
+      add(neu, { key: 'n-mail', icon: 'mail', label: tr('Neue Mail'), href: '#/mail/neu' });
+      bereiche.forEach((b) => add(tr('Springen zu'), b));
+      return out;
+    }
+    bereiche.filter((b) => matches(t, b.label)).slice(0, 4).forEach((b) => add(tr('Springen zu'), b));
+    if (t.length >= 2) {
+      const done = (c) => (c.archived ? 2 : idx.stage.get(c.stage_id)?.is_done ? 1 : 0);
+      cards.filter((c) => matches(t, c.title, c.labels || [], idx.person.get(c.person_id)?.name, idx.org.get(c.org_id)?.name))
+        .sort((a, b) => done(a) - done(b) || byUpdatedDesc(a, b)).slice(0, 6)
+        .forEach((c) => add(tr('Deals'), { key: 'c' + c.id, icon: 'board', label: c.title, href: `#/karte/${c.id}`,
+          farbe: pcs(idx.project.get(c.project_id)),
+          sub: [idx.project.get(c.project_id)?.name, stageLabel(idx.stage.get(c.stage_id)?.name), c.archived ? tr('archiviert') : ''].filter(Boolean).join(' · ') }));
+      persons.filter((p) => matches(t, p.name, p.emails, p.phones, idx.org.get(p.org_id)?.name)).sort(byUpdatedDesc).slice(0, 5)
+        .forEach((p) => add(tr('Kontakte'), { key: 'p' + p.id, icon: 'person', label: p.name, href: `#/kontakt/${p.id}`,
+          sub: [idx.org.get(p.org_id)?.name, p.emails?.[0]].filter(Boolean).join(' · ') }));
+      organizations.filter((o) => matches(t, o.name, o.website)).sort(byUpdatedDesc).slice(0, 4)
+        .forEach((o) => add(tr('Firmen'), { key: 'o' + o.id, icon: 'building', label: o.name, href: `#/firma/${o.id}`, sub: o.website || tr('Firma') }));
+      meetings.filter((m) => matches(t, m.title)).sort(byHeldDesc).slice(0, 3)
+        .forEach((m) => add(tr('Meetings'), { key: 'm' + m.id, icon: 'mic', label: m.title, href: `#/meeting/${m.id}`,
+          sub: [shortDate(m.held_at), idx.project.get(m.project_id)?.name].filter(Boolean).join(' · ') }));
+    }
+    const akt = tr('Aktionen');
+    if (ziel && zielSpalte) add(akt, { key: 'neu', icon: 'plus', act: true, label: tr('„{t}“ als Deal anlegen', { t }), sub: tr('in {name}, Spalte To-Dos', { name: ziel.name }) });
+    add(akt, { key: 'mail', icon: 'mail', act: true, label: tr('„{t}“ in den Mails suchen', { t }), sub: tr('öffnet das Postfach mit diesem Suchbegriff') });
     return out;
-  }, [t, cards, persons, organizations, meetings, idx]);
-  const options = t ? [...hits,
-    ...(ziel ? [{ key: 'neu', icon: 'plus', act: true, label: tr('„{t}“ als Deal anlegen', { t }), sub: tr('in {name}, Spalte To-Dos', { name: ziel.name }) }] : []),
-    { key: 'mail', icon: 'mail', act: true, label: tr('„{t}“ in den Mails suchen', { t }), sub: tr('öffnet das Postfach mit diesem Suchbegriff') }] : [];
-  const close = () => { setQ(''); setOpen(false); setActive(0); ref.current?.blur(); setMobilAuf(false); };
+  }, [auf, t, cards, persons, organizations, meetings, projects, idx, ziel, zielSpalte]);
+  const treffer = optionen.filter((o) => !o.act && !o.key.startsWith('b-')).length;
   async function pick(o) {
     if (!o) return;
     if (o.key === 'neu') {
-      const cols = stages.filter((s) => s.project_id === ziel.id).sort(bySort);
-      const stage = cols.find((s) => stageKind(s) === 'todo') || cols[0];
-      if (!stage) return;
       const title = t;
-      close();
+      zu(false);
       if ((await actions.dealPruefen({ title })) !== 'create') return;
       try {
-        const card = await actions.save('cards', { title, project_id: ziel.id, stage_id: stage.id });
+        const card = await actions.save('cards', { title, project_id: ziel.id, stage_id: zielSpalte.id });
         actions.notify(tr('„{title}“ in {name} angelegt.', { title, name: ziel.name }), () => actions.remove('cards', card.id));
       } catch { /* Meldung kommt über fail */ }
       return;
     }
     if (o.key === 'mail') {
       try { sessionStorage.setItem('crm-postfach-q', t); sessionStorage.setItem('crm-postfach-ansicht', ''); } catch { /* egal */ }
-      close();
+      zu(false);
       go('#/postfach');
       return;
     }
-    close();
+    zu(false);
     go(o.href);
   }
   function onKey(e) {
-    if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true); setActive((x) => Math.min(x + 1, options.length - 1)); }
+    if (e.key === 'ArrowDown') { e.preventDefault(); setActive((x) => Math.min(x + 1, optionen.length - 1)); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((x) => Math.max(x - 1, 0)); }
-    else if (e.key === 'Enter') { e.preventDefault(); pick(options[active]); }
-    else if (e.key === 'Escape') { e.stopPropagation(); if (q) { setQ(''); setActive(0); } else close(); }
+    else if (e.key === 'Enter') { e.preventDefault(); pick(optionen[active]); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (q) { setQ(''); setActive(0); } else zu(true); }
+    else if (e.key === 'Tab') e.preventDefault();
   }
-  if (isMobile && !mobilAuf) {
-    return html`<button type="button" class="icon-btn gsearch-lupe" aria-label=${tr('Suchen')} title=${tr('Suchen')}
-      onClick=${() => setMobilAuf(true)}><${Icon} n="search" /></button>`;
-  }
-  return html`<div class=${'gsearch' + (isMobile ? ' mobil-auf' : '')} role="search">
-    ${isMobile && html`<button type="button" class="btn link sm gsearch-zu" onMouseDown=${(e) => e.preventDefault()} onClick=${mobilZu}>${tr('Abbrechen')}</button>`}
-    <label class="search"><${Icon} n="search" />
-      <input ref=${ref} type="search" value=${q} placeholder=${tr('Suchen oder neuer Deal')} autocomplete="off" aria-label=${tr('Im CRM suchen')}
-        title=${tr('Suchen in Deals, Kontakten, Firmen und Meetings (Strg+K)')}
-        onInput=${(e) => { setQ(e.target.value); setOpen(true); setActive(0); }} onFocus=${() => setOpen(true)}
-        onBlur=${() => setTimeout(() => setOpen(false), 150)} onKeyDown=${onKey} /></label>
-    ${open && t && html`<ul class="gsearch-list" role="listbox">
-      ${t.length >= 2 && !hits.length && html`<li class="gs-hint" aria-disabled="true">${tr('Nichts gefunden in Deals, Kontakten, Firmen und Meetings.')}</li>`}
-      ${t.length < 2 && html`<li class="gs-hint" aria-disabled="true">${tr('Ab zwei Zeichen wird gesucht.')}</li>`}
-      ${options.map((o, i) => html`<li key=${o.key} role="option" class=${(i === active ? 'on' : '') + (o.act ? ' gs-act' : '')}
-          onMouseDown=${(e) => { e.preventDefault(); pick(o); }} onMouseEnter=${() => setActive(i)}>
-        <span class="gs-ico"><${Icon} n=${o.icon} /></span>
-        <span class="gs-main"><span class="gs-label">${o.label}</span>${o.sub && html`<span class="gs-sub">${o.sub}</span>`}</span>
-      </li>`)}
-    </ul>`}
+  if (!auf) return null;
+  // Fundstelle hervorheben, ohne Akzente und Umlaute umzurechnen: nur wenn sie wörtlich vorkommt
+  const hervor = (s) => {
+    const i = t ? String(s).toLowerCase().indexOf(t.toLowerCase()) : -1;
+    return i < 0 ? s : html`${s.slice(0, i)}<mark>${s.slice(i, i + t.length)}</mark>${s.slice(i + t.length)}`;
+  };
+  const zeilen = [];
+  let gruppe = null;
+  optionen.forEach((o, i) => {
+    if (o.gruppe !== gruppe) {
+      gruppe = o.gruppe;
+      zeilen.push(html`<div key=${'g' + gruppe} class="pal-g" role="presentation">${gruppe}</div>`);
+    }
+    zeilen.push(html`<div key=${o.key} id=${'pal-' + o.key} role="option" aria-selected=${i === active}
+        class=${'pal-i' + (i === active ? ' on' : '') + (o.act ? ' pal-act' : '')}
+        onMouseMove=${() => { if (i !== active) setActive(i); }} onClick=${() => pick(o)}>
+      <span class=${'pal-pic' + (o.farbe ? ' pal-farbe' : '')} style=${o.farbe || ''}><${Icon} n=${o.icon} /></span>
+      <span class="pal-m"><span class="pal-t">${o.act ? o.label : hervor(o.label)}</span>${o.sub && html`<span class="pal-s">${o.sub}</span>`}</span>
+      ${i === active && !isMobile && html`<kbd>↵</kbd>`}
+    </div>`);
+  });
+  const hinweis = t.length === 1 ? tr('Ab zwei Zeichen wird gesucht.')
+    : t.length >= 2 && !treffer ? tr('Nichts gefunden in Deals, Kontakten, Firmen und Meetings.') : '';
+  return html`<div class="pal-hinten" onMouseDown=${(e) => { if (e.target === e.currentTarget) zu(true); }}>
+    <div class="pal" role="dialog" aria-modal="true" aria-label=${tr('Suche')}
+      onMouseDown=${(e) => { if (e.target !== ref.current) e.preventDefault(); }}>
+      <div class="pal-in">
+        <${Icon} n="search" />
+        <input ref=${ref} type="text" value=${q} placeholder=${tr('Suchen oder neuer Deal')} autocomplete="off" spellcheck=${false}
+          role="combobox" aria-expanded="true" aria-controls="pal-liste" aria-label=${tr('Im CRM suchen')}
+          aria-activedescendant=${optionen[active] ? 'pal-' + optionen[active].key : undefined}
+          onInput=${(e) => { setQ(e.target.value); setActive(0); }} onKeyDown=${onKey} />
+        ${isMobile ? html`<button type="button" class="btn link sm" onClick=${() => zu(true)}>${tr('Abbrechen')}</button>`
+          : html`<kbd>Esc</kbd>`}
+      </div>
+      <div class="pal-liste" id="pal-liste" role="listbox" ref=${listRef}>
+        ${hinweis && html`<div class="pal-leer">${hinweis}</div>`}
+        ${zeilen}
+      </div>
+      ${!isMobile && html`<div class="pal-f">
+        <span><kbd>↑</kbd><kbd>↓</kbd> ${tr('auswählen')}</span><span><kbd>↵</kbd> ${tr('öffnen')}</span><span><kbd>Esc</kbd> ${tr('schließen')}</span>
+      </div>`}
+    </div>
   </div>`;
 }
 
@@ -2709,7 +2786,7 @@ function Overview() {
               ${showAll[p.id] ? tr('Weniger anzeigen') : tr('Alle {n} anzeigen', { n: list.length })}</button>` : null}
           </div>`;
   })}
-        ${todo.length === 0 && html`<p class="muted small">${tr('Nichts offen. Neue Deals oben in der Suche eintippen und „als Deal anlegen“ wählen.')}</p>`}
+        ${todo.length === 0 && html`<p class="muted small">${tr('Nichts offen. Neue Deals in der Suche (Strg+K) eintippen und „als Deal anlegen“ wählen.')}</p>`}
       <//>`,
     wiedervorlagen: () => html`<${FollowUpTile} open=${open} />`,
     team: () => html`<${TeamTile} />`,
@@ -2797,14 +2874,37 @@ function Overview() {
   const colBox = (list, name) => html`<div class=${'tile-col' + (pd?.to?.col === name ? ' over-end' : '')} data-col=${name}>
     ${list.map(slot)}${pd && html`<div class="tile-drop-end">${list.length ? '' : tr('Hierher ziehen')}</div>`}</div>`;
 
+  // Begrüßung und vier Zahlen über den Kacheln (v88, Entwurf vom 06.12.2026). Die Kacheln darunter bleiben, wie sie sind.
+  const stunde = new Date().getHours();
+  const gruss = stunde < 11 ? tr('Guten Morgen') : stunde < 18 ? tr('Guten Tag') : tr('Guten Abend');
+  const vorname = String(idx.userName.get(me) || '').split(/\s+/)[0];
+  const heute = todayStr();
+  const datumVon = (x) => (x.card || x.akt ? x.date : f.dateOf(x));
+  const ueberfaellig = f.dueAll.filter((x) => (datumVon(x) || heute) < heute).length;
+  const wertListe = cards.filter((c) => !c.archived && idx.verkaufOf.get(c.id)?.status === 'offen' && idx.verkaufOf.get(c.id)?.wert != null);
+  const wertSumme = wertListe.reduce((n, c) => n + Number(idx.verkaufOf.get(c.id).wert || 0), 0);
+  const termineHeute = idx.events.filter((e) => eventDay(e) === heute);
+  const naechster = termineHeute.filter((e) => !e.all_day && new Date(e.start_at) > new Date()).sort((a, b) => a.start_at.localeCompare(b.start_at))[0];
+  const letzteAntwort = f.answered[0] && idx.answerOf.get(f.answered[0].id);
+  const stats = [
+    { k: tr('Heute dran'), v: f.dueAll.length, s: ueberfaellig ? tr('davon {n} überfällig', { n: ueberfaellig }) : f.dueAll.length ? tr('nichts überfällig') : tr('alles erledigt'), acc: f.dueAll.length > 0 },
+    { k: tr('Antworten da'), v: f.answered.length, s: letzteAntwort ? tr('zuletzt von {0}', { 0: letzteAntwort.from_name || letzteAntwort.from_email }) : tr('keine offenen') },
+    { k: tr('Offener Wert'), v: eurKurz(wertSumme), s: wertListe.length === 1 ? tr('in 1 Deal') : tr('in {n} Deals', { n: wertListe.length }), href: '#/sales' },
+    { k: tr('Termine heute'), v: termineHeute.length, href: '#/kalender',
+      s: naechster ? tr('nächster um {0}', { 0: hm(naechster.start_at) }) : termineHeute.length ? tr('alle vorbei') : idx.events.length ? tr('heute frei') : tr('kein Kalender verbunden') },
+  ];
+  const stat = (x) => html`<${x.href ? 'a' : 'div'} key=${x.k} class="stat" href=${x.href}>
+    <span class="stat-k">${x.k}</span><span class=${'stat-v' + (x.acc ? ' acc' : '')}>${x.v}</span><span class="stat-s">${x.s}</span><//>`;
+
   return html`<div class="page overview">
-    <div class="page-head"><h1>${tr('Übersicht')}</h1><span class="muted"><span class="datum-lang">${today}</span><span class="datum-kurz">${new Date().toLocaleDateString(locale(), { weekday: 'short', day: 'numeric', month: 'short' })}</span></span>
+    <div class="page-head"><h1 class="hallo">${vorname ? tr('{0}, {1}', { 0: gruss, 1: vorname }) : gruss}</h1><span class="muted"><span class="datum-lang">${today}</span><span class="datum-kurz">${new Date().toLocaleDateString(locale(), { weekday: 'short', day: 'numeric', month: 'short' })}</span></span>
       <div class="page-action">${arrange ? html`
         ${lay.eigen && html`<button type="button" class="btn sm ghost" onClick=${() => save(null)} title=${tr('Kacheln wieder wie am Anfang anordnen')}>${tr('Standard')}</button>`}
         <button type="button" class="btn sm primary" onClick=${() => setArrange(false)}>${tr('Fertig')}</button>`
     : html`<button type="button" class="btn sm ghost" onClick=${() => setArrange(true)} title=${tr('Kacheln verschieben und anders anordnen')}>
         <${Icon} n="board" />${tr('Anordnen')}</button>`}</div>
     </div>
+    ${!arrange && html`<div class="stats">${stats.map(stat)}</div>`}
     ${arrange && html`<p class="muted small arrange-hint">${isMobile
     ? tr('Mit den Pfeilen nach oben oder unten verschieben.')
     : tr('Kacheln ziehen oder mit den Pfeilen verschieben, ← und → wechseln die Spalte.')} ${tr('Die Anordnung gilt auf allen deinen Geräten. Ohne „Anordnen“ geht es auch direkt: Kachel am Griff ⠿ links im Kopf packen und ziehen.')}</p>`}
@@ -3264,6 +3364,12 @@ function Board({ projectId, archiv = false }) {
       <span class="dot"></span>${p.name}${!idx.ownsProject(p.id) && html` <${Icon} n="share" />`}</a>`)}
     <button class="ptab add" onClick=${newProject} title=${tr('Pipeline anlegen')} aria-label=${tr('Pipeline anlegen')}>+</button>
   </div>`;
+  // Am Computer stehen die Pipelines in der Seitenleiste (v88), oben dann nur Name, Zahl und offener Wert
+  const offenAlle = cols.filter((s) => !s.is_done).flatMap((s) => byStage.get(s.id) || []);
+  const boardTitel = html`<div class="board-titel" style=${pcs(project)}>
+    <span class="bt-pq"></span><h1>${project.name}</h1>
+    <span class="bt-info">${tr('{n} offen', { n: offenAlle.length })}${colSum(offenAlle) > 0 ? ' · ' + eurKurz(colSum(offenAlle)) : ''}</span>
+  </div>`;
   const search = html`<${SearchBox} value=${q} onInput=${setQ} placeholder=${tr('Deals durchsuchen')} />`;
   const share = html`<${ProjectShare} project=${project} />`;
   const labelFilter = boardLabels.length > 0 && html`<${LabelFilter} labels=${boardLabels} value=${label} onChange=${setLabel} />`;
@@ -3367,7 +3473,7 @@ function Board({ projectId, archiv = false }) {
 
   if (liste) {
     return html`<div class="board-page">
-      <div class="board-head">${projectTabs}${search}${ansichtSchalter}${share}</div>
+      <div class="board-head">${boardTitel}${search}${ansichtSchalter}${share}</div>
       <${AngeheftetLeiste} />
       ${labelFilter}
       ${archivHint}
@@ -3376,11 +3482,11 @@ function Board({ projectId, archiv = false }) {
     </div>`;
   }
   return html`<div class="board-page">
-    <div class="board-head">${projectTabs}${search}${ansichtSchalter}${share}</div>
+    <div class="board-head">${boardTitel}${search}${ansichtSchalter}${share}</div>
     <${AngeheftetLeiste} />
     ${labelFilter}
     ${archivHint}
-    <div class="board" style=${`--cols:${cols.length + (adding ? 1 : 0)}`} onDragOver=${edgeScroll}>
+    <div class="board" style=${`--cols:${cols.length + (adding ? 1 : 0)};${pcs(project)}`} onDragOver=${edgeScroll}>
       ${adding && adding.afterId === null && html`<section class="column col-new">${addForm}</section>`}
       ${cols.map((s) => html`<section key=${s.id} class=${'column' + (over === s.id ? ' over' : '')
           + (dragCol === s.id ? ' col-dragging' : '') + (colOver?.id === s.id ? ' col-drop-' + colOver.side : '')}
@@ -3440,7 +3546,7 @@ function ArchivSheet({ project, list }) {
     </a>`);
   });
   return html`<${Sheet} title=${tr('Archiv {name}', { name: project.name })} onClose=${() => back(`#/board/${project.id}`)}>
-    <p class="muted small">${tr('Was 30 Tage unverändert in „Erledigt“ liegt, kommt jede Nacht hierher. Die Suche oben in der Leiste findet diese Deals auch.')}</p>
+    <p class="muted small">${tr('Was 30 Tage unverändert in „Erledigt“ liegt, kommt jede Nacht hierher. Die Suche (Strg+K) findet diese Deals auch.')}</p>
     <div class="toolbar"><${SearchBox} value=${q} onInput=${setQ} placeholder=${tr('Archiv durchsuchen')} /></div>
     <div class="list">
       ${rows}
@@ -3459,16 +3565,25 @@ function ProjectShare({ project }) {
   return html`<div class="project-share"><span class="muted small"><${Icon} n="share" /> ${tr('Geteilt von')} ${idx.userName.get(owner) || owner}</span></div>`;
 }
 
-function CardBadges({ card, noAnswer }) {
+// Dringlichkeit als drei Balken (v88): hoch alle drei rot, mittel zwei, niedrig einer. Auf Board-Karten steht sie vor dem Titel.
+function PrioBalken({ prio, label }) {
+  const p = PRIO[prio];
+  if (!p) return null;
+  const t = tr('Dringlichkeit: {0}', { 0: p.label });
+  return html`<span class=${'prio-bars pb-' + prio} title=${label ? undefined : t} role=${label ? undefined : 'img'}
+    aria-label=${label ? undefined : t} aria-hidden=${label ? 'true' : undefined}><i></i><i></i><i></i></span>`;
+}
+
+function CardBadges({ card, noAnswer, ohnePrio, ohneWert }) {
   const { idx } = useApp();
-  const p = PRIO[card.priority];
+  const p = !ohnePrio && PRIO[card.priority];
   const a = !noAnswer && idx.answerOf.get(card.id);
   // Nächste Aktivität des Deals, wie in Pipedrive: Symbol der Art und wann, rot wenn überfällig
   const akt = idx.nextAkt(card.id);
   const ai = akt && dueInfo(akt.faellig);
   const mehr = akt ? (idx.aktOfCard.get(card.id) || []).length - 1 : 0;
   // Wert aus Sales, bei gewonnen und verloren mit Haken oder durchgestrichen
-  const vk = idx.verkaufOf.get(card.id);
+  const vk = !ohneWert && idx.verkaufOf.get(card.id);
   if (!p && !a && !akt && !vk) return null;
   return html`<span class="badges">
     ${vk && html`<span class=${'vk-badge ' + vk.status} title=${tr('Sales: {0}{1}', { 0: VK[vk.status], 1: vk.wert != null ? `, ${eur(vk.wert)}` : '' })}>
@@ -3476,7 +3591,7 @@ function CardBadges({ card, noAnswer }) {
     ${a && html`<span class="badge answer-badge" title=${`${a.from_name || a.from_email}: ${a.subject || tr('ohne Betreff')}`}>${tr('Antwort da')}</span>`}
     ${akt && html`<span class=${'akt-badge ' + ai.cls} title=${`${AKT[akt.art]?.label}${akt.titel ? `: ${akt.titel}` : ''}${mehr > 0 ? ` (dazu ${mehr} weitere)` : ''}`}>
       <${Icon} n=${AKT[akt.art]?.icon || 'bell'} />${ai.label}${aktZeit(akt) ? ` ${aktZeit(akt)}` : ''}</span>`}
-    ${p && html`<span class=${'prio prio-' + card.priority}>${p.label}</span>`}
+    ${p && html`<span class=${'prio prio-' + card.priority}><${PrioBalken} prio=${card.priority} label />${p.label}</span>`}
   </span>`;
 }
 
@@ -3588,24 +3703,38 @@ function DealListe({ list, cols, neuHref }) {
   </div>`;
 }
 
+// Karte auf dem Board (v88, Entwurf vom 06.12.2026): Balken der Dringlichkeit vor dem Titel, darunter Kontakt und Firma.
+// Unten links, was ansteht (nächste Aktivität, Antwort, Neu), rechts Wert und die anderen Zuständigen.
 function CardItem({ card, dragging, onDragStart, onDragEnd }) {
-  const { idx } = useApp();
+  const { idx, users, me } = useApp();
   const person = idx.person.get(card.person_id);
   const org = idx.org.get(card.org_id);
   const meta = [person?.name, org?.name].filter(Boolean).join(' · ');
+  const vk = idx.verkaufOf.get(card.id);
+  const dateien = idx.filesOf.get(card.id) || 0;
+  const geteilt = (idx.sharesOf.get(card.id) || []).length > 0 || (idx.projectSharesOf.get(card.project_id) || []).length > 0;
+  const andere = users.length < 2 ? [] : assigneesOf(card).filter((e) => e !== me);
+  const name = (e) => idx.userName.get(e) || e;
   return html`<a class=${'card' + (dragging ? ' dragging' : '')} href=${`#/karte/${card.id}`} draggable="true"
       onDragStart=${(e) => { e.dataTransfer.setData('text/plain', String(card.id)); e.dataTransfer.effectAllowed = 'move'; onDragStart(); }}
       onDragEnd=${onDragEnd}>
-    <div class="card-title">${card.title}</div>
-    ${meta && html`<div class="card-meta">${meta}</div>`}
+    <div class="card-title"><${PrioBalken} prio=${card.priority} /><span>${card.title}</span></div>
+    ${meta && html`<div class="card-meta" title=${meta}>${meta}</div>`}
     ${(card.labels || []).length > 0 && html`<div class="card-labels">${card.labels.slice(0, 3).map((l) => html`<span class="chip" key=${l}>${l}</span>`)}</div>`}
-    <div class="card-foot"><${CardBadges} card=${card} /><${TeamMarks} card=${card} />
-      ${idx.filesOf.get(card.id) > 0 && html`<span class="files-mark" title=${`${idx.filesOf.get(card.id) === 1 ? tr('1 Datei') : tr('{0} Dateien', { 0: idx.filesOf.get(card.id) })}`}>
-        <${Icon} n="clip" />${idx.filesOf.get(card.id)}</span>`}
-      ${((idx.sharesOf.get(card.id) || []).length > 0 || (idx.projectSharesOf.get(card.project_id) || []).length > 0)
-        && html`<span class="shared-mark" title=${tr('Geteilt')}><${Icon} n="share" /></span>`}
-      ${idx.pinned.has(card.id) && html`<span class="pin-mark" title=${tr('Angeheftet')}><${Icon} n="nadel" /></span>`}
-      <span>${relDate(card.updated_at)}</span></div>
+    <div class="card-foot">
+      <${CardBadges} card=${card} ohnePrio ohneWert />
+      ${idx.mentionedMe(card) && html`<span class="badge mention-badge" title=${tr('Du wurdest in einer Notiz erwähnt')}>${tr('@ dich')}</span>`}
+      ${idx.isNew(card) && html`<span class="badge new" title=${tr('Jemand anderes hat seit deinem letzten Öffnen etwas geändert')}>${tr('Neu')}</span>`}
+      <span class="card-end">
+        ${dateien > 0 && html`<span class="files-mark" title=${dateien === 1 ? tr('1 Datei') : tr('{0} Dateien', { 0: dateien })}><${Icon} n="clip" />${dateien}</span>`}
+        ${geteilt && html`<span class="shared-mark" title=${tr('Geteilt')}><${Icon} n="share" /></span>`}
+        ${idx.pinned.has(card.id) && html`<span class="pin-mark" title=${tr('Angeheftet')}><${Icon} n="nadel" /></span>`}
+        ${vk && html`<span class=${'card-wert ' + vk.status} title=${tr('Sales: {0}{1}', { 0: VK[vk.status], 1: vk.wert != null ? `, ${eur(vk.wert)}` : '' })}>
+          ${vk.status === 'gewonnen' && html`<${Icon} n="check" />`}${vk.wert != null ? eurKurz(vk.wert) : VK[vk.status]}</span>`}
+        ${andere.length > 0 && html`<span class="card-avs" title=${tr('Zuständig: {0}', { 0: assigneesOf(card).map((e) => (e === me ? tr('Du') : name(e))).join(', ') })}>
+          ${andere.slice(0, 3).map((e) => html`<${Avatar} key=${e} name=${name(e)} />`)}</span>`}
+      </span>
+    </div>
   </a>`;
 }
 
@@ -3824,7 +3953,7 @@ function CardSheet({ id, query }) {
   };
 
   if (!isNew && !card) {
-    return html`<${Sheet} title=${tr('Deal')} onClose=${close}><p class="muted">${tr('Diesen Deal gibt es nicht mehr.')}</p><//>`;
+    return html`<${Sheet} title=${tr('Deal')} onClose=${close} seite><p class="muted">${tr('Diesen Deal gibt es nicht mehr.')}</p><//>`;
   }
 
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
@@ -4034,11 +4163,11 @@ function CardSheet({ id, query }) {
     title=${pinned ? tr('Lösen, dann verschwindet der Deal aus der Leiste oben auf dem Board') : tr('Anheften, dann steht der Deal oben auf dem Board. Das siehst nur du.')}>
     <${Icon} n="nadel" /><span class="pin-btn-text">${pinned ? tr('Angeheftet') : tr('Anheften')}</span></button>`;
   const headActions = html`${pinBtn}${card && !isNew && html`<${ClaudeButton} prompt=${claudeAsk.deal(card)} cls="btn sm ghost" label=${tr('Claude')} />`}${saveTop}`;
-  return html`<${Sheet} title=${isNew ? tr('Neuer Deal') : tr('Deal')} onClose=${leave} action=${headActions}>
+  return html`<${Sheet} title=${isNew ? tr('Neuer Deal') : tr('Deal')} onClose=${leave} action=${headActions} seite>
     <div class="drop-zone" ...${dropProps}>
     ${dropping && html`<div class="drop-hint"><${Icon} n="clip" />${tr('Dateien hier ablegen, sie hängen dann an „')}${card.title}“</div>`}
     <form class="form" id="deal-form" onSubmit=${submit}>
-      ${card?.archived && html`<div class="notice">${tr('Dieser Deal ist archiviert und erscheint nicht auf dem Board. Du findest ihn über die Suche oben und im Archiv der Pipeline unter „Erledigt“. „Wiederherstellen“ unten holt ihn zurück.')}</div>`}
+      ${card?.archived && html`<div class="notice">${tr('Dieser Deal ist archiviert und erscheint nicht auf dem Board. Du findest ihn über die Suche und im Archiv der Pipeline unter „Erledigt“. „Wiederherstellen“ unten holt ihn zurück.')}</div>`}
       ${answer && html`<div class="notice answer-notice">
         <strong>${tr('Antwort da:')}</strong> ${tr('{name} hat {wann} geschrieben, „{betreff}“.', { name: answer.from_name || answer.from_email, wann: relDate(answer.sent_at).replace(/^\d/, tr('am $&')), betreff: answer.subject || tr('ohne Betreff') })}
         ${tr('Der Hinweis verschwindet, sobald du den Deal änderst, eine Notiz schreibst oder antwortest.')}
