@@ -1315,6 +1315,9 @@ function Main({ session }) {
   } else if (sec === 'termin' && a === 'neu') {
     bg = lastParts.current || ['kalender'];
     overlay = html`<${NewEventSheet} key=${'tn' + route.query} query=${route.query} />`;
+  } else if (sec === 'termin' && b === 'bearbeiten' && idx.event.get(Number(a))) {
+    bg = lastParts.current || ['kalender'];
+    overlay = html`<${NewEventSheet} key=${'te' + a} query=${route.query} ev=${idx.event.get(Number(a))} />`;
   } else if (sec === 'termin') {
     bg = lastParts.current || ['kalender'];
     overlay = html`<${EventSheet} key=${'t' + a} event=${idx.event.get(Number(a))} />`;
@@ -4726,11 +4729,38 @@ function gcalTemplateUrl({ title, start, end, guests, details, location, meet, a
   return 'https://calendar.google.com/calendar/render?' + p;
 }
 
-function NewEventSheet({ query }) {
+// Termin löschen (v86 mit Rückfrage statt confirm). Bei kommenden Terminen bekommen die Gäste eine Absage von Google,
+// bei vergangenen nicht (google-abgleich /termin-absagen). true heißt: gelöscht.
+async function terminLoeschen(ev, eventId, actions) {
+  const eigen = ev.calendar_id.toLowerCase();
+  const n = (ev.attendees || []).filter((a) => a.toLowerCase() !== eigen).length;
+  const vorbei = isPast(ev);
+  const v = await actions.ask({
+    title: vorbei ? tr('Termin löschen?') : tr('Termin absagen?'),
+    text: vorbei ? tr('„{title}“ verschwindet aus dem Kalender. Der Termin ist vorbei, die Gäste bekommen keine Nachricht.', { title: ev.title })
+      : n ? tr('„{title}“ wird gelöscht. {0} eine Absage von Google.', { title: ev.title, 0: n === 1 ? tr('Der Gast bekommt') : tr('{n} Gäste bekommen', { n }) })
+        : tr('„{title}“ wird aus dem Kalender gelöscht.', { title: ev.title }),
+    buttons: [{ label: tr('Abbrechen'), value: 'cancel', kind: 'ghost' }, { label: vorbei ? tr('Löschen') : tr('Absagen'), value: 'ja', kind: 'danger' }],
+  });
+  if (v !== 'ja') return false;
+  await db.terminAbsagen({ von: ev.calendar_id, event_id: eventId });
+  await actions.load();
+  actions.notify(vorbei ? tr('Termin gelöscht.') : tr('Termin abgesagt.'));
+  return true;
+}
+
+// Mit ev (v86, Vorbild beQ CRM V75): denselben Termin ändern statt einen neuen anzulegen. Das geht bei eigenen Terminen im
+// Kalender mit Termin-Recht. Google schickt den Gästen die Änderung, bei vergangenen Terminen nicht.
+const ganzerTag = (iso) => String(iso || '').slice(0, 10);
+function NewEventSheet({ query, ev = null }) {
   const { idx, persons, events, actions, einstellungen } = useApp();
   const konten = useGoogleKonten();
   const [busy, setBusy] = useState(false);
-  const close = () => back('#/kalender');
+  const edit = !!ev;
+  const close = () => back(edit ? `#/termin/${ev.id}` : '#/kalender');
+  // Beim Ändern: event_id und Beschreibung stehen nur in der ganzen Zeile
+  const [full, setFull] = useState(null);
+  useEffect(() => { if (ev) db.get('events', ev.id).then(setFull).catch(() => setFull({})); }, [ev?.id]);
   // Konten: die eigenen Kalender, die das CRM kennt (Kalender-ID = Mailadresse des Kontos). Kalender von Kollegen
   // derselben Domain und ausgeblendete Kalender kommen nicht in die Auswahl.
   const accounts = useMemo(() => {
@@ -4746,30 +4776,51 @@ function NewEventSheet({ query }) {
     return [...m.entries()].sort((a, b) => a[1].localeCompare(b[1], 'de'));
   }, [events, konten, einstellungen.kalender_aus]);
   const startDefault = (() => {
+    if (ev) {
+      const s = new Date(ev.start_at);
+      return ev.all_day ? { day: ganzerTag(ev.start_at), time: '09:00' } : { day: localDay(s), time: `${pad2(s.getHours())}:${pad2(s.getMinutes())}` };
+    }
     const d = nextHalfHour();
     const day = query.get('tag') || localDay(d);
     const time = query.get('zeit') || `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
     return { day, time };
   })();
-  const [title, setTitle] = useState('');
+  const [title, setTitle] = useState(ev?.title || '');
   const [day, setDay] = useState(startDefault.day);
   const [from, setFrom] = useState(startDefault.time);
-  const [minutes, setMinutes] = useState(30);
+  const [minutes, setMinutes] = useState(() => (ev && !ev.all_day && ev.end_at ? Math.max(5, Math.round((ts(ev.end_at) - ts(ev.start_at)) / 6e4)) : 30));
+  // Ganztägig: Google nennt als Ende den ersten Tag danach
+  const tage = ev?.all_day && ev.end_at ? Math.max(1, Math.round((ts(ev.end_at) - ts(ev.start_at)) / 864e5)) : 1;
   const [guests, setGuests] = useState(() => {
+    if (ev) {
+      const eigen = String(ev.calendar_id || '').toLowerCase();
+      return (ev.attendees || []).filter((m) => m && m.toLowerCase() !== eigen)
+        .map((m) => ({ email: m.toLowerCase(), name: persons.find((p) => (p.emails || []).some((x) => x.toLowerCase() === m.toLowerCase()))?.name || '' }));
+    }
     const p = query.get('gast') && idx.person.get(Number(query.get('gast')));
     return p && p.emails[0] ? [{ email: p.emails[0], name: p.name }] : [];
   });
   const [extra, setExtra] = useState('');
-  const [location, setLocation] = useState('');
+  const ortVorher = ev?.location && ev.location !== ev.meet_url ? ev.location : '';
+  const [location, setLocation] = useState(ortVorher);
   const [details, setDetails] = useState('');
-  const [meet, setMeet] = useState(true);
+  const [detailsGeaendert, setDetailsGeaendert] = useState(false);
+  // Beschreibung aus Google: Formatierung als Text zeigen. Geschickt wird sie nur, wenn sie geändert wurde.
+  useEffect(() => {
+    if (!full?.description || detailsGeaendert) return;
+    const d = full.description;
+    setDetails(/<[a-z]/i.test(d) ? new DOMParser().parseFromString(d.replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>/gi, '\n'), 'text/html').body.textContent.trim() : d);
+  }, [full?.description]);
+  const [meet, setMeet] = useState(!edit);
+  const hatMeet = !!ev?.meet_url;
   const [account, setAccount] = useState(() => {
+    if (ev) return ev.calendar_id;
     const saved = ls.get('crm-invite-account');
     return accounts.some(([id]) => id === saved) ? saved : accounts[0]?.[0] || '';
   });
   // Die Konten kommen erst nach dem Laden dazu: dann das zuletzt genutzte oder erste mit Termin-Recht vorwählen,
   // solange die Person nicht selbst gewählt hat
-  const selbstGewaehlt = useRef(false);
+  const selbstGewaehlt = useRef(edit);
   useEffect(() => {
     if (selbstGewaehlt.current) return;
     const saved = ls.get('crm-invite-account');
@@ -4791,10 +4842,29 @@ function NewEventSheet({ query }) {
     setGuests([...guests, { email: m, name }]);
   };
   const addExtra = () => { extra.split(/[\s,;]+/).forEach((m) => addGuest(m)); setExtra(''); };
-  const valid = title.trim() && !Number.isNaN(start.getTime()) && minutes > 0;
+  const valid = title.trim() && (ev?.all_day ? /^\d{4}-\d{2}-\d{2}$/.test(day) : !Number.isNaN(start.getTime()) && minutes > 0)
+    && (!edit || !!full?.event_id);
+  const vorbei = edit && (ev.all_day ? addDays(day, tage) <= todayStr() : end.getTime() < Date.now());
 
   async function submit() {
     if (!valid || busy) return;
+    if (edit) {
+      setBusy(true);
+      try {
+        const res = await db.terminAendern({
+          von: ev.calendar_id, event_id: full.event_id, titel: title.trim(),
+          ...(ev.all_day ? { ganztags: true, start: day, ende: addDays(day, tage) }
+            : { start: start.toISOString(), ende: end.toISOString(), zeitzone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+          gaeste: guests.map((g) => g.email), meet: !hatMeet && meet,
+          ...(location.trim() !== ortVorher ? { ort: location.trim() } : {}),
+          ...(detailsGeaendert ? { beschreibung: details.trim() } : {}),
+        });
+        await actions.load();
+        actions.notify(res?.benachrichtigt ? tr('Termin geändert, Google gibt den Gästen Bescheid.') : tr('Termin geändert.'));
+        close();
+      } catch (e) { actions.fail(e); setBusy(false); }
+      return;
+    }
     ls.set('crm-invite-account', account);
     if (!direkt) {
       window.open(gcalTemplateUrl({
@@ -4817,15 +4887,27 @@ function NewEventSheet({ query }) {
     } catch (e) { actions.fail(e); setBusy(false); }
   }
 
-  return html`<${Sheet} title=${tr('Neuer Termin')} onClose=${close}>
+  async function loeschen() {
+    if (busy || !full?.event_id) return;
+    setBusy(true);
+    try {
+      if (await terminLoeschen(ev, full.event_id, actions)) back('#/kalender');
+      else setBusy(false);
+    } catch (e) { actions.fail(e); setBusy(false); }
+  }
+
+  return html`<${Sheet} title=${edit ? tr('Termin bearbeiten') : tr('Neuer Termin')} onClose=${close}>
     <form class="form" onSubmit=${(e) => e.preventDefault()}>
       <label class="field"><span>${tr('Titel')}</span>
         <input value=${title} onInput=${(e) => setTitle(e.target.value)} placeholder=${tr('z. B. Erstgespräch Musterfirma')} required /></label>
-      <div class="field-row">
+      ${ev?.all_day ? html`<div class="field-row">
+        <label class="field grow"><span>${tr('Datum')}</span><input type="date" value=${day} onInput=${(e) => setDay(e.target.value)} required /></label>
+        <p class="muted small ganztags">${tage === 1 ? tr('Ganztägig') : tr('Ganztägig, {n} Tage', { n: tage })}</p>
+      </div>` : html`<div class="field-row">
         <label class="field grow"><span>${tr('Datum')}</span><input type="date" value=${day} onInput=${(e) => setDay(e.target.value)} required /></label>
         <label class="field"><span>${tr('Von')}</span><input type="time" step="900" value=${from} onInput=${(e) => setFrom(e.target.value)} required /></label>
         <label class="field"><span>${tr('Bis')}</span><input type="time" step="900" value=${until} onInput=${(e) => setUntil(e.target.value)} /></label>
-      </div>
+      </div>`}
       <div class="field"><span>${tr('Gäste')}</span>
         ${guests.length > 0 && html`<div class="participants">${guests.map((g) => html`<span class="chip person" key=${g.email}>
           ${g.name || g.email}<button type="button" class="chip-x" aria-label=${`${g.email} entfernen`}
@@ -4837,8 +4919,16 @@ function NewEventSheet({ query }) {
       </div>
       <label class="field"><span>${tr('Ort (optional)')}</span><input value=${location} onInput=${(e) => setLocation(e.target.value)} /></label>
       <label class="field"><span>${tr('Beschreibung (optional)')}</span>
-        <textarea rows="3" value=${details} onInput=${(e) => setDetails(e.target.value)}></textarea></label>
-      <label class="check-line"><input type="checkbox" checked=${meet} onChange=${(e) => setMeet(e.target.checked)} /> ${tr('Google Meet hinzufügen')}</label>
+        <textarea rows="3" value=${details} onInput=${(e) => { setDetails(e.target.value); setDetailsGeaendert(true); }}></textarea></label>
+      ${!hatMeet && html`<label class="check-line"><input type="checkbox" checked=${meet} onChange=${(e) => setMeet(e.target.checked)} /> ${tr('Google Meet hinzufügen')}</label>`}
+      ${edit ? html`
+      <p class="muted small">${tr('Kalender: {name}', { name: ev.calendar_name && ev.calendar_name !== ev.calendar_id ? `${ev.calendar_name} (${ev.calendar_id})` : ev.calendar_id })}</p>
+      <button type="button" class="btn primary full" disabled=${!valid || busy} onClick=${submit}><${Icon} n="calendar" />${busy ? tr('Speichert …') : tr('Änderungen speichern')}</button>
+      <p class="muted small">${vorbei ? tr('Der Termin ist vorbei. Die Gäste bekommen keine Nachricht.')
+    : guests.length ? tr('Google schickt den Gästen die Änderung per Mail.') : tr('Die Änderung kommt direkt in den Kalender.')}${full?.details?.serie ? ' ' + tr('Gilt nur für diesen Termin der Serie.') : ''}</p>
+      <div class="form-actions"><span class="spacer"></span>
+        <button type="button" class="btn ghost danger" disabled=${busy || !full?.event_id} onClick=${loeschen}>${vorbei ? tr('Termin löschen') : tr('Termin absagen')}</button></div>
+      ` : html`
       <label class="field"><span>${tr('Einladen aus Kalender')}</span>
         <select value=${account} onChange=${(e) => { selbstGewaehlt.current = true; setAccount(e.target.value); }}>
           ${accounts.map(([id, name]) => html`<option key=${id} value=${id}>${name} (${id})</option>`)}
@@ -4848,6 +4938,7 @@ function NewEventSheet({ query }) {
     : !direkt ? tr('In Google Kalender öffnen') : guests.length ? tr('Anlegen und einladen') : tr('Termin anlegen')}</button>
       ${direkt ? html`<p class="muted small">${tr('Der Termin kommt direkt in diesen Kalender. Gäste bekommen die Einladung von Google per Mail.')}</p>`
     : html`<p class="muted small">${tr('Google Kalender öffnet sich mit allem ausgefüllt. Dort auf „Speichern“ klicken, dann verschickt Google die Einladungen. Fehlt der Meet-Link, dort „Google Meet-Videokonferenz hinzufügen“ wählen. Im CRM erscheint der Termin nach dem nächsten Abgleich, meist nach wenigen Minuten.')}</p>`}
+      `}
     </form>
   <//>`;
 }
@@ -4935,18 +5026,16 @@ function EventSheet({ event: ev }) {
     } catch { /* fail */ }
   }
 
-  // Absagen: nur eigene, noch kommende Termine aus einem Kalender mit Termin-Recht. Ändern geht weiter im Google Kalender.
-  const kannAbsagen = full?.event_id && !isPast(ev) && konten.some((k) => k.address === ev.calendar_id && k.darf_termine)
+  // Ändern und Löschen (v86): eigene Termine aus einem Kalender mit Termin-Recht, auch vergangene. Fremde Termine
+  // öffnen weiter im Google Kalender.
+  const kannAendern = full?.event_id && konten.some((k) => k.address === ev.calendar_id && k.darf_termine)
     && (!ev.organizer || ev.organizer.toLowerCase() === ev.calendar_id.toLowerCase());
   async function absagen() {
-    const n = (ev.attendees || []).filter((a) => a.toLowerCase() !== ev.calendar_id.toLowerCase()).length;
-    if (!confirm(tr('„{title}“ absagen?{1}', { title: ev.title, 1: n ? tr(' {0} eine Absage von Google.', { 0: n === 1 ? tr('Der Gast bekommt') : tr('{n} Gäste bekommen', { n }) }) : '' }))) return;
+    if (busy) return;
     setBusy(true);
     try {
-      await db.terminAbsagen({ von: ev.calendar_id, event_id: full.event_id });
-      await actions.load();
-      actions.notify(tr('Termin abgesagt.'));
-      close();
+      if (await terminLoeschen(ev, full.event_id, actions)) close();
+      else setBusy(false);
     } catch (e) { actions.fail(e); setBusy(false); }
   }
 
@@ -4986,8 +5075,11 @@ function EventSheet({ event: ev }) {
     : `mailto:${fremde.join(',')}?subject=${encodeURIComponent(ev.title)}`;
 
   return html`<${Sheet} title=${tr('Termin')} onClose=${close} action=${html`
-      ${ev.html_link && html`<a class="icon-btn" href=${ev.html_link} target="_blank" rel="noopener" title=${tr('Im Google Kalender bearbeiten')} aria-label=${tr('Im Google Kalender bearbeiten')}><${Icon} n="edit" /></a>`}
-      ${kannAbsagen && html`<button type="button" class="icon-btn" disabled=${busy} onClick=${absagen} title=${busy ? tr('Sagt ab …') : tr('Termin absagen')} aria-label=${tr('Termin absagen')}><${Icon} n="trash" /></button>`}`}>
+      ${kannAendern && html`<a class="icon-btn" href=${`#/termin/${ev.id}/bearbeiten`} title=${tr('Termin bearbeiten')} aria-label=${tr('Termin bearbeiten')}><${Icon} n="edit" /></a>`}
+      ${ev.html_link && (kannAendern
+    ? html`<a class="icon-btn" href=${ev.html_link} target="_blank" rel="noopener" title=${tr('Im Google Kalender öffnen')} aria-label=${tr('Im Google Kalender öffnen')}><${Icon} n="link" /></a>`
+    : html`<a class="icon-btn" href=${ev.html_link} target="_blank" rel="noopener" title=${tr('Im Google Kalender bearbeiten')} aria-label=${tr('Im Google Kalender bearbeiten')}><${Icon} n="edit" /></a>`)}
+      ${kannAendern && html`<button type="button" class="icon-btn" disabled=${busy} onClick=${absagen} title=${isPast(ev) ? tr('Termin löschen') : tr('Termin absagen')} aria-label=${isPast(ev) ? tr('Termin löschen') : tr('Termin absagen')}><${Icon} n="trash" /></button>`}`}>
     <div class="gev">
       <div class="gev-row gev-head">
         <span class="gev-ico"><span class="gev-swatch" style=${`--cc:${ev.calendar_color || '#a9b4ae'}`}></span></span>

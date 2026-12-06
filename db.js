@@ -188,6 +188,10 @@ const remote = {
   async terminAbsagen(t) {
     return googleCall('termin-absagen', t);
   },
+  // Eigenen Termin ändern (v86)
+  async terminAendern(t) {
+    return googleCall('termin-aendern', t);
+  },
   // Freigabe für Claude: Supabase ist der Anmeldeserver, diese Seite fragt nur nach Erlaubnis
   async oauthDetails(id) {
     return oauthCall('GET', `authorizations/${encodeURIComponent(id)}`);
@@ -711,6 +715,23 @@ const demo = {
     s.events = s.events.filter((e) => !(e.calendar_id === t.von && e.event_id === t.event_id));
     persist();
     return { ok: true };
+  },
+  async terminAendern(t) {
+    const e = state().events.find((x) => x.calendar_id === t.von && x.event_id === t.event_id);
+    if (!e) throw new Error('Diesen Termin gibt es nicht.');
+    Object.assign(e, {
+      title: t.titel, all_day: !!t.ganztags,
+      start_at: t.ganztags ? `${t.start}T00:00:00Z` : t.start, end_at: t.ganztags ? `${t.ende}T00:00:00Z` : t.ende,
+      attendees: [...new Set(t.gaeste || [])], updated_at: now(),
+      ...('ort' in t ? { location: t.ort || null } : {}), ...('beschreibung' in t ? { description: t.beschreibung || null } : {}),
+      ...(t.meet && !e.meet_url ? { meet_url: 'https://meet.google.com/demo' } : {}),
+    });
+    if (e.details?.gaeste) {
+      const alt = new Map(e.details.gaeste.map((g) => [g.email, g]));
+      e.details.gaeste = e.attendees.map((m) => alt.get(m) || { email: m, status: 'needsAction' });
+    }
+    persist();
+    return { ok: true, benachrichtigt: (t.gaeste || []).length > 0 };
   },
   // Dateien nur im Speicher dieses Tabs
   async listFiles(prefix) {

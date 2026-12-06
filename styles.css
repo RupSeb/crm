@@ -358,6 +358,7 @@ h1, h2, h3 { line-height: 1.2; letter-spacing: -0.015em; }
 .card-labels .chip { padding: 1px 7px; font-size: 11.5px; }
 .note-body.clamped.tall { max-height: 380px; }
 .fireflies-link { margin-top: 12px; }
+.field-row .ganztags { align-self: flex-end; margin: 0 0 12px; white-space: nowrap; }
 /* Transkript am Meeting (v85) */
 .transkript .tr-toggle { margin-left: auto; }
 .transkript > .meta { margin: -4px 0 8px; }
