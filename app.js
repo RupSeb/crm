@@ -2360,7 +2360,8 @@ function NotFound({ what, href }) {
 // Kleine Klappliste an einem Knopf (v89, Deal-Fenster): schließt bei Klick daneben und mit Escape, ohne dabei
 // das Fenster dahinter zu schließen. children darf eine Funktion sein, sie bekommt „zu“ zum Schließen nach der Wahl.
 // onZu läuft beim Schließen, etwa um einen angefangenen Wert zu sichern.
-function Klapp({ label, cls = '', titel, rechts, style, onZu, children }) {
+// oben: klappt nach oben auf, etwa in der Leiste unten am Handy
+function Klapp({ label, cls = '', titel, rechts, oben, style, onZu, children }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
   const zuRef = useRef(onZu);
@@ -2382,7 +2383,7 @@ function Klapp({ label, cls = '', titel, rechts, style, onZu, children }) {
     if (r.right > innerWidth - 8) b.style.transform = `translateX(${-Math.min(r.right - innerWidth + 8, r.left - 8)}px)`;
     else if (r.left < 8) b.style.transform = `translateX(${8 - r.left}px)`;
   }, [open]);
-  return html`<div class=${'klapp' + (rechts ? ' rechts' : '') + (open ? ' offen' : '')} ref=${ref} style=${style}
+  return html`<div class=${'klapp' + (rechts ? ' rechts' : '') + (oben ? ' oben' : '') + (open ? ' offen' : '')} ref=${ref} style=${style}
     onKeyDown=${(e) => { if (e.key === 'Escape' && open) { e.stopPropagation(); zu(); ref.current?.querySelector('button')?.focus(); } }}>
     <button type="button" class=${cls} aria-haspopup="true" aria-expanded=${open} title=${titel}
       aria-label=${cls.includes('icon-btn') ? titel : undefined}
@@ -4338,6 +4339,25 @@ function CardSheet({ id, query }) {
   </span>`;
   const naechste = offen[0];
   const naechsteInfo = naechste && dueInfo(naechste.faellig);
+  // Feste Leiste am Handy (v90, Entwurf „Handy“): Anrufen, Mail und Notiz unten, wo der Daumen ist.
+  // Mehrere Nummern klappen nach oben auf. Notiz springt zum Notizfeld, nötigenfalls erst in den Reiter „Alles“.
+  const alleAnrufe = person ? (person.phones || []).filter((ph) => telHref(ph)) : [];
+  const mailHref = person?.emails?.[0] ? (kannSenden && card ? `#/mail/neu?an=${encodeURIComponent(person.emails[0])}&karte=${card.id}` : 'mailto:' + person.emails[0]) : null;
+  function notizSchreiben() {
+    if (reiter === 'alles' || reiter === 'notizen') noteRef.current?.focus();
+    else { zuReiter('alles'); setTimeout(() => noteRef.current?.focus()); }
+  }
+  const leiste = card && html`<div class="deal-leiste">
+    ${alleAnrufe.length > 1 ? html`<${Klapp} cls="btn" oben titel=${tr('Anrufen')} label=${html`<${Icon} n="phone" />${tr('Anrufen')}`}>
+        ${(zu) => alleAnrufe.map((ph) => html`<a key=${ph} class="klapp-i" href=${telHref(ph)} data-person=${person.id} data-card=${card.id} onClick=${zu}><${Icon} n="phone" />${ph}</a>`)}
+      <//>`
+    : alleAnrufe.length ? html`<a class="btn" href=${telHref(alleAnrufe[0])} data-person=${person.id} data-card=${card.id}
+        title=${tr('{0} anrufen: {1}', { 0: person.name, 1: alleAnrufe[0] })}><${Icon} n="phone" />${tr('Anrufen')}</a>`
+      : html`<button type="button" class="btn" disabled title=${tr('Am Kontakt steht keine Telefonnummer.')}><${Icon} n="phone" />${tr('Anrufen')}</button>`}
+    ${mailHref ? html`<a class="btn" href=${mailHref} title=${tr('Mail an {0} schreiben', { 0: person.name })}><${Icon} n="mail" />${tr('Mail')}</a>`
+      : html`<button type="button" class="btn" disabled title=${tr('Am Kontakt steht keine Mailadresse.')}><${Icon} n="mail" />${tr('Mail')}</button>`}
+    <button type="button" class="btn primary" onClick=${notizSchreiben}><${Icon} n="edit" />${tr('Notiz')}</button>
+  </div>`;
   const eigenschaften = html`<dl class="eig">
     ${isGuest && !isNew
     ? zeile('person', tr('Kontakt'), (person || org) ? html`<span class="ell">${[person?.name, org?.name].filter(Boolean).join(' · ')}</span>${kontaktKnoepfe}`
@@ -4451,6 +4471,7 @@ function CardSheet({ id, query }) {
         ${reiter === 'dateien' && html`<${FilesPanel} card=${card} cf=${cf} />`}
       </div>
     </div>`}
+    ${leiste}
     </div>
   <//>`;
 }
@@ -4735,7 +4756,8 @@ function NotesPanel({ filter, defaults, pendingRef, daten, ohneListe, extra }) {
       return true;
     } catch (err) { actions.fail(err); return false; } finally { setBusy(false); }
   }
-  if (pendingRef) pendingRef.current = { pending: () => !!text.trim(), save: () => add(), focus: () => textRef.current?.focus() };
+  if (pendingRef) pendingRef.current = { pending: () => !!text.trim(), save: () => add(),
+    focus: () => { textRef.current?.scrollIntoView({ block: 'center' }); textRef.current?.focus(); } };
 
   return html`<section class=${'notes' + (ohneListe ? ' nur-neu' : '')}>
     ${!ohneListe && html`<h3>${tr('Notizen')} ${notes && html`<span class="count">${notes.length}</span>`}</h3>`}
