@@ -80,7 +80,7 @@
   --border: rgba(27, 37, 33, 0.10); --border-strong: rgba(27, 37, 33, 0.20);
   --text: #1b2521; --muted: #5f6b65; --hover: rgba(27, 37, 33, 0.05);
   --mail-open: color-mix(in srgb, var(--accent) 7%, #ffffff);
-  --gold: #354840; --gold-l: #8a6a3c; --accent-ink: #ffffff; --accent-soft: rgba(53, 72, 64, 0.10);
+  --gold: #354840; --gold-l: #7a5a2e; --accent-ink: #ffffff; --accent-soft: rgba(53, 72, 64, 0.10);
   --ok: #3e7a55; --danger: #b5483c;
   --shadow: 0 1px 2px rgba(27, 37, 33, 0.06), 0 1px 6px rgba(27, 37, 33, 0.04);
   --shadow-lg: 0 12px 40px rgba(27, 37, 33, 0.16);
@@ -89,21 +89,25 @@
 :root[data-theme="sand"] {
   --bg: #f6f1e7; --surface: #fffdf8; --surface-2: #efe8da; --col-bg: #ebe3d2;
   --text: #2b2418; --muted: #6f6656;
-  --gold: #9a6b2f; --gold-l: #b58a4f; --accent-soft: rgba(154, 107, 47, 0.12);
+  --gold: #9a6b2f; --gold-l: #78572a; --accent-soft: rgba(154, 107, 47, 0.12);
 }
 :root[data-theme="nebel"] {
   --bg: #f3f6fa; --surface: #ffffff; --surface-2: #e9eef5; --col-bg: #e3e9f1;
   --text: #172033; --muted: #5b6678;
-  --gold: #2f5fb3; --gold-l: #5a80c4; --accent-soft: rgba(47, 95, 179, 0.10);
+  --gold: #2f5fb3; --gold-l: #365c9f; --accent-soft: rgba(47, 95, 179, 0.10);
 }
 :root[data-theme="salbei"] {
   --bg: #f2f5f0; --surface: #ffffff; --surface-2: #e8eee5; --col-bg: #e1e8dd;
   --text: #1d2a20; --muted: #5d6b60;
-  --gold: #4f7a5a; --gold-l: #7a9f83; --accent-soft: rgba(79, 122, 90, 0.12);
+  --gold: #4f7a5a; --gold-l: #41684a; --accent-soft: rgba(79, 122, 90, 0.12);
 }
 :root:is([data-theme="hell"], [data-theme="sand"], [data-theme="nebel"], [data-theme="salbei"]) .avatar { background: hsl(var(--h) 40% 90%); color: hsl(var(--h) 40% 28%); }
 :root:is([data-theme="hell"], [data-theme="sand"], [data-theme="nebel"], [data-theme="salbei"]) .prio.prio-hoch { background: #fde2e1; color: #b42318; }
 :root:is([data-theme="hell"], [data-theme="sand"], [data-theme="nebel"], [data-theme="salbei"]) .due.today { background: #fdf0d5; color: #8a5a00; }
+/* Kontrast in hellen Schemas (v87): Text auf Badges mindestens 4,5:1, --gold-l oben dafür dunkler */
+:root:is([data-theme="hell"], [data-theme="sand"], [data-theme="nebel"], [data-theme="salbei"]) .akt-badge.today { background: #fdf0d5; color: #8a5a00; }
+:root:is([data-theme="hell"], [data-theme="sand"], [data-theme="nebel"], [data-theme="salbei"]) :is(.due, .akt-badge).soon { background: #e4eef7; color: #1f5582; }
+:root:is([data-theme="hell"], [data-theme="sand"], [data-theme="nebel"], [data-theme="salbei"]) .todo-group h3.group-late { color: var(--danger); }
 
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -146,23 +150,41 @@ h1, h2, h3 { line-height: 1.2; letter-spacing: -0.015em; }
 .brand-mark { flex: none; display: block; height: 26px; width: auto; }
 /* „CRM“ neben dem Gehirn: Großbuchstaben mit Abstand wie die übrigen Beschriftungen */
 .brand-name { font: 600 13px var(--font-mono); letter-spacing: 0.18em; text-transform: uppercase; color: var(--gold-l); }
-.topnav { display: flex; gap: 4px; }
-.topnav a { padding: 7px 14px; border-radius: 999px; color: var(--muted); text-decoration: none; font-weight: 500; }
-.topnav a:hover { color: var(--text); background: var(--hover); }
-.topnav a.on { color: var(--gold-l); background: var(--accent-soft); }
+.topnav { position: relative; display: flex; align-items: center; gap: 4px; flex: 1 1 0; min-width: 0; }
+/* Reiter brechen nie um (v87), was nicht passt, steht unter „Mehr“ */
+.tn-l { flex: none; white-space: nowrap; padding: 7px 14px; border-radius: 999px; color: var(--muted); text-decoration: none; font-weight: 500; }
+.topnav .tn-l:hover, .tn-mehr.auf { color: var(--text); background: var(--hover); }
+.topnav .tn-l.on { color: var(--gold-l); background: var(--accent-soft); }
+.tn-mehr { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; font: 500 1em var(--font); cursor: pointer; }
+.tn-mehr .ico { width: 14px; height: 14px; }
+.tn-punkt { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.tn-punkt.warn { background: var(--danger); }
+/* Unsichtbare Kopie zum Messen, abgeschnitten, damit sie die Seite nicht breiter macht */
+.tn-mess { position: absolute; left: 0; top: 0; width: 100%; display: flex; gap: 4px; overflow: hidden; visibility: hidden; pointer-events: none; }
+.tn-mehr-wrap { position: relative; flex: none; }
+.tn-menue {
+  position: absolute; top: calc(100% + 10px); left: 0; z-index: 50; min-width: 210px; padding: 6px;
+  display: flex; flex-direction: column; gap: 2px;
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: var(--shadow-lg);
+}
+.tn-menue a { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 8px; color: var(--text); text-decoration: none; font-weight: 500; white-space: nowrap; }
+.tn-menue a:hover { background: var(--hover); }
+.tn-menue a.on { background: var(--accent-soft); color: var(--gold-l); }
+.tn-menue .ico { color: var(--muted); }
+.tn-menue .nav-count { margin-left: auto; }
 /* Kleine Zahlen an Übersicht und Postfach, wie in Pipedrive */
 .nav-count {
   display: inline-block; min-width: 18px; height: 18px; padding: 0 5px; margin-left: 6px; border-radius: 999px;
   background: var(--accent); color: var(--accent-ink); font: 700 11px/18px var(--font); text-align: center; vertical-align: 1px;
 }
-.nav-count.warn { background: var(--danger); color: #fff; }
+.nav-count.warn { background: #b5483c; color: #fff; }
 .tab-ico { position: relative; display: inline-flex; }
 .tabbar .nav-count { position: absolute; top: -5px; left: 15px; margin: 0; box-shadow: 0 0 0 2px var(--surface); }
 .topbar-end { margin-left: auto; display: flex; align-items: center; gap: 8px; }
 /* Suche oben in der Leiste, bleibt mit der Leiste beim Scrollen stehen */
-.gsearch { position: relative; flex: 0 1 280px; min-width: 150px; }
+.gsearch { position: relative; flex: 0 0 clamp(170px, 18vw, 280px); min-width: 0; }
 .gsearch .search { height: 36px; min-width: 0; width: 100%; background: var(--surface); }
-.gsearch .search input { font-size: 14px; }
+.gsearch .search input { font-size: 14px; text-overflow: ellipsis; }
 .gsearch .search input::-webkit-search-cancel-button { display: none; }
 .gsearch-list {
   position: absolute; top: calc(100% + 6px); left: 0; z-index: 50;
@@ -181,9 +203,9 @@ h1, h2, h3 { line-height: 1.2; letter-spacing: -0.015em; }
 .gsearch-list li.gs-act + li.gs-act { border-top: 0; border-radius: 8px; }
 .gsearch-list li.gs-act .gs-label, .gsearch-list li.gs-act .gs-ico { color: var(--accent); font-weight: 600; }
 /* Platz in der Leiste: Reiter etwas enger, Name neben dem Logo erst bei viel Platz */
-@media (max-width: 1240px) { .topnav a { padding: 7px 10px; } .topbar { gap: 12px; } }
+@media (max-width: 1360px) { .tn-l { padding: 7px 10px; } .topbar { gap: 12px; } }
 @media (max-width: 1060px) and (min-width: 761px) { .topbar .brand-name { display: none; } }
-@media (max-width: 1060px) { .topnav a { padding: 7px 8px; } }
+@media (max-width: 1060px) { .tn-l { padding: 7px 8px; } }
 @media (max-width: 760px) {
   .gsearch { flex: 1 1 auto; min-width: 0; }
   .gsearch-list { position: fixed; top: calc(52px + env(safe-area-inset-top)); left: 8px; right: 8px; width: auto; max-height: 65vh; }
@@ -427,10 +449,12 @@ h1, h2, h3 { line-height: 1.2; letter-spacing: -0.015em; }
   border-radius: 10px; border-left: 3px solid var(--cc); cursor: pointer;
 }
 .ev:hover { background: var(--surface-2); }
-.ev.past { opacity: 0.55; }
+/* Vergangenes blasser, aber lesbar (v87): vorher machte opacity den Text zu schwach */
+.ev.past { border-left-color: color-mix(in srgb, var(--cc) 40%, transparent); }
+.ev.past .ev-title { color: var(--muted); }
 .ev-time { flex: none; width: 92px; font: 500 12.5px var(--font-mono); color: var(--muted); }
 .ev-main { flex: 1; min-width: 0; }
-.ev-title { font-weight: 550; font-size: 14.5px; overflow-wrap: anywhere; }
+.ev-title { font-weight: 550; font-size: 14.5px; overflow-wrap: break-word; -webkit-hyphens: auto; hyphens: auto; }
 .ev-meta { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
 .ev-meta .dot, .chip.cal .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--cc); flex: none; }
 .ev-join { flex: none; }
@@ -569,8 +593,10 @@ h1, h2, h3 { line-height: 1.2; letter-spacing: -0.015em; }
   font-size: 12px; line-height: 1.3; cursor: pointer;
 }
 .wk-ev:hover { z-index: 2; filter: brightness(1.06); }
-.wk-ev.past { opacity: 0.55; }
-.wk-ev-title { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.wk-ev.past { background: color-mix(in srgb, var(--cc) 38%, var(--surface)); color: var(--text) !important; }
+/* Silbentrennung statt Bruch mitten im Wort („Messep lanung“), Sprache kommt aus <html lang>.
+   Passt ein Wort auch so nicht, wird es am Rand abgeschnitten wie in Google Kalender. */
+.wk-ev-title { display: block; font-weight: 600; overflow-wrap: normal; -webkit-hyphens: auto; hyphens: auto; }
 .wk-ev-time { display: block; opacity: 0.85; }
 .wk-ev.short { padding-top: 1px; white-space: nowrap; text-overflow: ellipsis; }
 .wk-ev.short .wk-ev-title, .wk-ev.short .wk-ev-time { display: inline; }
@@ -896,8 +922,14 @@ h1, h2, h3 { line-height: 1.2; letter-spacing: -0.015em; }
 .col-tools .col-new-form { flex: 1; padding: 0; }
 .col-add:hover { color: var(--text); border-color: var(--border-strong); }
 .column.over { border-color: var(--accent); border-style: dashed; background: var(--accent-soft); }
-.col-head { display: flex; align-items: center; gap: 8px; padding: 4px 4px 10px 6px; font-weight: 600; font-size: 14px; }
-.col-head .icon-btn { margin-left: auto; }
+/* Spaltenkopf in zwei Zeilen (v87): oben der Name über die ganze Breite, darunter Anzahl, Wert und Knöpfe.
+   Vorher brach „To-Dos“ am Bindestrich und „Feedback von Anderen“ über drei Zeilen. */
+.col-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; min-height: 62px; padding: 4px 4px 8px 6px; font-weight: 600; font-size: 14px; }
+.col-head > .col-name { flex: 1 1 100%; min-width: 0; padding: 2px 0; }
+span.col-name { cursor: default; }
+.col-name-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.col-meta { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.col-head .col-rename { flex: 1 1 100%; }
 /* Spalten ziehen (v83): Griff am Kopf, Linie zeigt, wo die Spalte landet */
 .col-head[draggable="true"] { cursor: grab; }
 .col-head[draggable="true"] .col-name { cursor: grab; }
@@ -1273,7 +1305,9 @@ details.more[open] summary { margin-bottom: 12px; }
   .board-page .search { margin-top: 10px; min-width: 0; }
   .search, .toolbar .search { flex: 1 1 auto; max-width: none; }
   .toolbar.wrap .seg { display: flex; flex: 1 1 100%; }
-  .toolbar.wrap .seg .seg-btn { flex: 1; }
+  /* Breite nach Inhalt statt gleich breit, sonst brach „Ohne Antwort“ am Handy in zwei Zeilen (v87) */
+  .toolbar.wrap .seg { overflow-x: auto; scrollbar-width: none; }
+  .toolbar.wrap .seg .seg-btn { flex: 1 1 auto; white-space: nowrap; padding-left: 8px; padding-right: 8px; }
   .page-head h1, .detail-title h1 { font-size: 21px; }
   .label-filter { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -14px 12px; padding: 0 14px; }
   .label-filter::-webkit-scrollbar { display: none; }

@@ -666,6 +666,74 @@ const TAB_OF = {
   meetings: 'meetings', meeting: 'meetings', kontakte: 'kontakte', kontakt: 'kontakte', firmen: 'firmen', firma: 'firmen',
   kampagnen: 'kampagnen', kampagne: 'kampagnen',
 };
+// Reiter oben (v87): Was nicht in die Leiste passt, wandert in „Mehr“, statt umzubrechen oder über den Rand zu laufen.
+// Gemessen wird an einer unsichtbaren Kopie, damit Übersetzungen und Zähler mitzählen. Der offene Reiter bleibt immer sichtbar.
+const NAV_VORRANG = ['heute', 'board', 'postfach', 'kalender', 'sales', 'kampagnen', 'kontakte', 'meetings', 'firmen'];
+function TopNav({ tabs, tab, countMark, navCount }) {
+  const navRef = useRef(null);
+  const messRef = useRef(null);
+  const wrapRef = useRef(null);
+  const [sichtbar, setSichtbar] = useState(null); // null heißt: alle passen
+  const [auf, setAuf] = useState(false);
+  const keys = tabs.map(([key]) => key).join(',');
+  const zaehler = tabs.map(([key]) => navCount[key]?.[0] || 0).join(',');
+  useLayoutEffect(() => {
+    const nav = navRef.current, mess = messRef.current;
+    if (!nav || !mess) return undefined;
+    const rechnen = () => {
+      const platz = nav.clientWidth;
+      if (!platz) return; // Handy: Leiste ist ausgeblendet, dort gibt es unten „Mehr“
+      const alle = keys.split(',');
+      const kinder = [...mess.children];
+      const gap = parseFloat(getComputedStyle(mess).columnGap) || 0;
+      const breite = {};
+      alle.forEach((k, i) => { breite[k] = kinder[i].getBoundingClientRect().width; });
+      const mehrB = kinder[alle.length].getBoundingClientRect().width;
+      const summe = (ks) => ks.reduce((s, k) => s + breite[k], 0) + Math.max(ks.length - 1, 0) * gap;
+      if (summe(alle) <= platz) { setSichtbar(null); return; }
+      const drin = alle.includes(tab) ? [tab] : [];
+      for (const k of NAV_VORRANG.filter((x) => alle.includes(x) && x !== tab)) {
+        if (summe([...drin, k]) + gap + mehrB > platz) break;
+        drin.push(k);
+      }
+      setSichtbar(alle.filter((k) => drin.includes(k)).join(','));
+    };
+    rechnen();
+    const ro = new ResizeObserver(rechnen);
+    ro.observe(nav);
+    for (const el of mess.children) ro.observe(el);
+    return () => ro.disconnect();
+  }, [keys, tab, zaehler]);
+  useEffect(() => {
+    if (!auf) return undefined;
+    const zu = (e) => { if (!wrapRef.current?.contains(e.target)) setAuf(false); };
+    const esc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); setAuf(false); } };
+    document.addEventListener('pointerdown', zu);
+    document.addEventListener('keydown', esc, true);
+    return () => { document.removeEventListener('pointerdown', zu); document.removeEventListener('keydown', esc, true); };
+  }, [auf]);
+  const zeigen = sichtbar === null ? null : sichtbar.split(',');
+  const versteckt = zeigen ? tabs.filter(([key]) => !zeigen.includes(key)) : [];
+  const punkt = versteckt.find(([key]) => (navCount[key]?.[0] || 0) > 0);
+  return html`<nav class="topnav" ref=${navRef}>
+    ${tabs.filter(([key]) => !zeigen || zeigen.includes(key)).map(([key, label, , href]) => html`<a key=${key} href=${href}
+      class=${'tn-l' + (tab === key ? ' on' : '')}>${label}${countMark(key)}</a>`)}
+    ${versteckt.length > 0 && html`<div class="tn-mehr-wrap" ref=${wrapRef}>
+      <button type="button" class=${'tn-l tn-mehr' + (auf ? ' auf' : '')} aria-expanded=${auf} onClick=${() => setAuf(!auf)}>
+        ${tr('Mehr')}${punkt && html`<span class=${'tn-punkt ' + (navCount[punkt[0]][2] || '')} title=${navCount[punkt[0]][1]}></span>`}<${Icon} n="down" />
+      </button>
+      ${auf && html`<div class="tn-menue">
+        ${versteckt.map(([key, label, icon, href]) => html`<a key=${key} href=${href} class=${tab === key ? 'on' : ''}
+          onClick=${() => setAuf(false)}><${Icon} n=${icon} /><span>${label}</span>${countMark(key)}</a>`)}
+      </div>`}
+    </div>`}
+    <div class="tn-mess" ref=${messRef} aria-hidden="true">
+      ${tabs.map(([key, label]) => html`<span key=${key} class="tn-l">${label}${countMark(key)}</span>`)}
+      <span class="tn-l tn-mehr">${tr('Mehr')}<span class="tn-punkt"></span><${Icon} n="down" /></span>
+    </div>
+  </nav>`;
+}
+
 // Meetings ohne die (langen) Zusammenfassungen laden, die kommen erst beim Öffnen.
 const MEETING_COLUMNS = 'id,title,held_at,duration_min,project_id,extra_names,fireflies_id,created_at,updated_at';
 // Termine ohne Beschreibung, die kommt erst beim Öffnen
@@ -1350,9 +1418,7 @@ function Main({ session }) {
       <header class="topbar">
         <a class="brand" href=${isGuest ? '#/geteilt' : '#/heute'}><${BrandMark} /><span class="brand-name">${APP_NAME}</span></a>
         ${!isGuest && html`<${GlobalSearch} />`}
-        <nav class="topnav">
-          ${tabs.map(([key, label, , href]) => html`<a key=${key} href=${href} class=${tab === key ? 'on' : ''}>${label}${countMark(key)}</a>`)}
-        </nav>
+        <${TopNav} tabs=${tabs} tab=${tab} countMark=${countMark} navCount=${navCount} />
         <div class="topbar-end">
           ${DEMO && html`<span class="badge demo">${tr('Demo')}</span>`}
           <a class="icon-btn" href="#/einstellungen" title=${tr('Einstellungen')} aria-label=${tr('Einstellungen')}><${Icon} n="settings" /></a>
@@ -3330,9 +3396,11 @@ function Board({ projectId, archiv = false }) {
           }}>
         <header class="col-head" ...${colDrag(s)}>
           ${renaming?.id === s.id ? renameInput(s) : html`
-            ${editCols ? html`<button type="button" class="col-name" onClick=${() => startRename(s)} title=${tr('Spalte umbenennen')}>${stageLabel(s.name)}<${Icon} n="edit" /></button>`
-            : html`<span>${stageLabel(s.name)}</span>`}<span class="count">${byStage.get(s.id).length}</span>
-            ${colSum(byStage.get(s.id)) > 0 && html`<span class="col-sum" title=${tr('Offener Wert in „{name}“: {1}', { name: stageLabel(s.name), 1: eur(colSum(byStage.get(s.id))) })}>${eurKurz(colSum(byStage.get(s.id)))}</span>`}
+            ${editCols ? html`<button type="button" class="col-name" onClick=${() => startRename(s)}
+              title=${tr('Spalte umbenennen') + ': ' + stageLabel(s.name)}><span class="col-name-t">${stageLabel(s.name)}</span><${Icon} n="edit" /></button>`
+            : html`<span class="col-name" title=${stageLabel(s.name)}><span class="col-name-t">${stageLabel(s.name)}</span></span>`}
+            <span class="col-meta"><span class="count">${byStage.get(s.id).length}</span>
+            ${colSum(byStage.get(s.id)) > 0 && html`<span class="col-sum" title=${tr('Offener Wert in „{name}“: {1}', { name: stageLabel(s.name), 1: eur(colSum(byStage.get(s.id))) })}>${eurKurz(colSum(byStage.get(s.id)))}</span>`}</span>
             <a class="icon-btn" href=${newHref(s)} title=${tr('Deal hinzufügen')} aria-label=${tr('Deal hinzufügen')}><${Icon} n="plus" /></a>
             ${editCols && colMenu(s)}`}
         </header>
