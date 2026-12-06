@@ -3,9 +3,9 @@
 // ankommen. Datenbank-Anfragen (andere Domain) laufen nie über den Cache.
 // „no-cache“: beim Server nachfragen statt bis zu 10 Minuten den Browser-Zwischenspeicher
 // von GitHub Pages zu nehmen. Unveränderte Dateien kosten dabei nur eine kurze Rückfrage.
-const CACHE = 'crm-v82';
+const CACHE = 'crm-v83';
 const SHELL = [
-  './', 'index.html', 'styles.css', 'app.js', 'i18n.js', 'i18n-en.js', 'db.js', 'demo.js', 'config.js',
+  './', 'index.html', 'styles.css', 'app.js', 'i18n.js', 'i18n-en.js', 'db.js', 'dupes.js', 'demo.js', 'config.js',
   'manifest.webmanifest', 'vendor/preact-htm.js', 'vendor/purify.js', 'vendor/supabase.js',
   'icons/crm-192.png', 'icons/crm-512.png', 'icons/crm-apple-180.png', 'icons/crm-badge-96.png', 'icons/logo.svg', 'icons/favicon.svg',
   'vendor/fonts/Jost-Regular.ttf', 'vendor/fonts/Jost-Medium.ttf', 'vendor/fonts/Jost-SemiBold.ttf', 'vendor/fonts/Jost-Bold.ttf',

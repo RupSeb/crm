@@ -3,12 +3,16 @@ import {
 } from './vendor/preact-htm.js';
 import DOMPurify from './vendor/purify.js';
 import { db, DEMO, matchesView } from './db.js';
+import { similarDeals, titleMatch } from './dupes.js';
 import { STAGE_NAMES } from './demo.js';
 import { APP_NAME, SUPABASE_URL, PUSH_PUBLIC_KEY } from './config.js';
 // tr() ist t() aus i18n.js. In app.js heißt es anders, weil t hier oft ein kurzer Variablenname ist.
 import { t as tr, locale, getLang, setLang, stageLabel } from './i18n.js';
 
 const PALETTE = ['#7fa7c9', '#d98b4f', '#a9b4ae', '#b08fd6', '#6fb58f', '#d9be90', '#e07a7a'];
+// Pipeline-Farben als CSS-Variablen (44_pipeline_farben.sql). color2 ist eine optionale zweite Farbe,
+// der Punkt vor dem Namen zeigt dann beide. CSS-Variablen wie var(--text) sind als Farbe erlaubt.
+const pcs = (p) => `--pc:${p?.color || '#888'};--pc2:${p?.color2 || p?.color || '#888'}`;
 
 // ---------------------------------------------------------------------------
 // Helfer
@@ -33,6 +37,37 @@ function back(fallback) {
   if (navigatedInApp) history.back();
   else go(fallback, true);
 }
+// Ungespeicherte Änderungen (v83): Ein offenes Fenster setzt routeGuard. Wechselt die Adresse (Browser-Zurück,
+// ein Link), fragt routeGuard(ziel) nach und gibt true zurück. Dann kommt die alte Adresse sofort zurück
+// (pushState löst kein hashchange aus) und die übrigen Listener hören nichts. Nach „Verwerfen“ oder
+// „Speichern“ führt history.back() zum Ziel, denn das liegt jetzt direkt unter dem Eintrag von pushState.
+let routeGuard = null;
+let lastHash = location.hash;
+addEventListener('hashchange', (e) => {
+  const ziel = location.hash;
+  if (ziel !== lastHash && routeGuard?.(ziel)) {
+    e.stopImmediatePropagation();
+    history.pushState(null, '', location.pathname + location.search + lastHash);
+    return;
+  }
+  lastHash = ziel;
+});
+
+// Adresse der App ohne index.html, Grundlage für kopierte Deal-Links (v83)
+const APP_URL = location.origin + location.pathname.replace(/index\.html$/, '');
+// Links auf die eigene App (z. B. ein kopierter Deal-Link in einer Mail oder Notiz) öffnen in der App,
+// nicht in einem neuen Tab. Mit Strg oder Mittelklick bleibt der neue Tab möglich.
+addEventListener('click', (e) => {
+  if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  const a = e.target.closest?.('a[href]');
+  if (!a || a.target !== '_blank') return;
+  let u;
+  try { u = new URL(a.href); } catch { return; }
+  if (u.origin !== location.origin || u.pathname.replace(/index\.html$/, '') !== location.pathname.replace(/index\.html$/, '')
+    || !u.hash.startsWith('#/')) return;
+  e.preventDefault();
+  go(u.hash);
+});
 
 function useRoute() {
   const read = () => location.hash.slice(1) || '/heute';
@@ -614,6 +649,8 @@ function Main({ session }) {
   const [data, setData] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const [toast, setToast] = useState(null);
+  // Rückfrage als kleines Fenster über allem (v83, actions.ask)
+  const [ask, setAsk] = useState(null);
   const [mehr, setMehr] = useState(false);
   const lastParts = useRef(null);
   // Aktueller Stand für Aktionen, die nicht bei jeder Änderung neu entstehen
@@ -751,9 +788,44 @@ function Main({ session }) {
         return saved;
       } catch (e) { fail(e); load(); return null; }
     };
+    // Rückfrage statt confirm() (v83). buttons: [{ label, value, kind }], Escape und Klick daneben geben „cancel“.
+    // body(done) darf eigene Knöpfe zeigen, done(wert) beendet die Rückfrage mit diesem Wert.
+    const ask = (opts) => new Promise((res) => setAsk({ cancel: 'cancel', ...opts, res }));
     return {
       aktAnlegen,
       aktAendern,
+      ask,
+      // Gibt es diesen Deal schon? (dupes.js, v83) Vor jedem neuen Deal aufrufen. Ergebnis: 'create' (anlegen),
+      // 'cancel' (nichts tun) oder 'open' (der gewählte Treffer ist schon geöffnet).
+      async dealPruefen(candidate) {
+        const d = dataRef.current;
+        if (!d || !candidate.title?.trim()) return 'create';
+        const erledigt = new Set(d.stages.filter((s) => s.is_done).map((s) => s.id));
+        const hits = similarDeals(candidate, d.cards, (c) => erledigt.has(c.stage_id));
+        if (!hits.length) return 'create';
+        const grund = { titel: tr('gleicher Titel'), aehnlich: tr('ähnlicher Titel'), kontakt: tr('gleicher Kontakt') };
+        const zeilen = hits.map((h) => ({
+          id: h.card.id,
+          title: h.card.title,
+          sub: [d.projects.find((p) => p.id === h.card.project_id)?.name,
+            stageLabel(d.stages.find((x) => x.id === h.card.stage_id)?.name || ''),
+            h.archived ? tr('archiviert') : '', h.reasons.map((r) => grund[r]).join(', ')].filter(Boolean).join(' · '),
+        }));
+        const v = await ask({
+          title: tr('Gibt es diesen Deal schon?'),
+          text: hits.length === 1 ? tr('Ein ähnlicher Deal ist schon im CRM.') : tr('{n} ähnliche Deals sind schon im CRM.', { n: hits.length }),
+          body: (done) => html`<ul class="dupe-hits">${zeilen.map((z) => html`<li key=${z.id}>
+            <div class="dupe-main"><b>${z.title}</b><span class="muted small">${z.sub}</span></div>
+            <button type="button" class="btn sm" onClick=${() => done(z.id)}>${tr('Öffnen')}</button></li>`)}</ul>`,
+          buttons: [{ label: tr('Abbrechen'), value: 'cancel', kind: 'ghost' }, { label: tr('Trotzdem anlegen'), value: 'create' }],
+        });
+        if (typeof v === 'number') {
+          routeGuard = null;
+          go(`#/karte/${v}`);
+          return 'open';
+        }
+        return v;
+      },
       // Abhaken mit „Rückgängig“
       async aktErledigt(a) {
         await aktAendern(a, { erledigt_at: new Date().toISOString(), erledigt_von: me });
@@ -1212,6 +1284,7 @@ function Main({ session }) {
               onClick=${() => setMehr(false)}><${Icon} n=${icon} /><span>${label}</span>${countMark(key)}</a>`)}
         </nav>`}
       ${overlay}
+      ${ask && html`<${AskDialog} key=${ask.title} ask=${ask} done=${(v) => { setAsk(null); ask.res(v); }} />`}
       ${toast && html`<div class="toast" role="alert" onClick=${() => setToast(null)}>
         <span>${toast.text}</span>
         ${toast.undo && html`<button class="toast-undo" onClick=${() => { toast.undo(); setToast(null); }}>${tr('Rückgängig')}</button>`}
@@ -1253,6 +1326,34 @@ function Sheet({ title, onClose, action, children }) {
         ${action && html`<div class="head-action">${action}</div>`}
       </div>
       <div class="sheet-body">${children}</div>
+    </div>
+  </div>`;
+}
+
+// Rückfrage (v83): kleines Fenster mittig, meldet sich wie ein Sheet an, damit Escape nur die Rückfrage schließt.
+// Der Fokus landet auf dem Fenster selbst, so löst ein nachlaufendes Enter keinen Knopf aus.
+function AskDialog({ ask, done }) {
+  const boxRef = useRef(null);
+  const doneRef = useRef(done);
+  doneRef.current = done;
+  useLayoutEffect(() => {
+    const me = {};
+    sheetStack.push(me);
+    const onKey = (e) => { if (e.key === 'Escape' && sheetStack.at(-1) === me) doneRef.current(ask.cancel); };
+    addEventListener('keydown', onKey);
+    boxRef.current?.focus();
+    return () => {
+      removeEventListener('keydown', onKey);
+      sheetStack.splice(sheetStack.indexOf(me), 1);
+    };
+  }, []);
+  return html`<div class="ask-overlay" onClick=${(e) => { if (e.target === e.currentTarget) done(ask.cancel); }}>
+    <div class="ask" role="alertdialog" aria-modal="true" aria-label=${ask.title} tabindex="-1" ref=${boxRef}>
+      <h2>${ask.title}</h2>
+      ${ask.text && html`<p>${ask.text}</p>`}
+      ${ask.body && ask.body(done)}
+      <div class="ask-buttons">${ask.buttons.map((b) => html`<button type="button" key=${b.value}
+        class=${'btn' + (b.kind ? ' ' + b.kind : '')} onClick=${() => done(b.value)}>${b.label}</button>`)}</div>
     </div>
   </div>`;
 }
@@ -1551,11 +1652,24 @@ function ProjekteSettings() {
         : tr('„{name}“ archiviert, {1} im Archiv.', { name: p.name, 1: n === 1 ? tr('1 Deal') : tr('{n} Deals', { n }) }));
     } catch (e) { actions.fail(e); } finally { setBusy(null); }
   }
+  // Farben der Pipeline (v83): erste Farbe und optional eine zweite, gespeichert erst beim Schließen der Farbauswahl
+  const farbe = (p, feld, wert) => actions.save('projects', { id: p.id, [feld]: wert }).catch(() => {});
   return html`<div class="field"><span>${tr('Pipelines')}</span>
-    ${eigene.map((p) => html`<div class="projekt-zeile" key=${p.id} style=${`--pc:${p.color}`}>
+    ${eigene.map((p) => html`<div class="projekt-zeile" key=${p.id} style=${pcs(p)}>
       <span class="pchip"><span class="dot"></span>${p.name}${p.archiviert ? html` <span class="muted">${tr('· archiviert')}</span>` : ''}</span>
-      <button type="button" class="btn ghost xs" disabled=${busy === p.id} onClick=${() => umschalten(p)}>
-        ${busy === p.id ? '…' : p.archiviert ? tr('Zurückholen') : tr('Archivieren')}</button>
+      <span class="projekt-aktionen">
+        <span class="pfarben">
+          <input type="color" value=${toHex(p.color || '#888888')} onChange=${(e) => farbe(p, 'color', e.target.value)}
+            title=${tr('Farbe von „{name}“', { name: p.name })} aria-label=${tr('Farbe von „{name}“', { name: p.name })} />
+          <input type="color" class=${p.color2 ? '' : 'leer'} value=${toHex(p.color2 || p.color || '#888888')} onChange=${(e) => farbe(p, 'color2', e.target.value)}
+            title=${tr('Zweite Farbe von „{name}“', { name: p.name })} aria-label=${tr('Zweite Farbe von „{name}“', { name: p.name })} />
+          ${p.color2 && html`<button type="button" class="icon-btn" onClick=${() => farbe(p, 'color2', null)}
+            title=${tr('Zweite Farbe entfernen')} aria-label=${tr('Zweite Farbe entfernen')}><${Icon} n="close" /></button>`}
+          ${!p.color2 && html`<span class="pfarben-platz"></span>`}
+        </span>
+        <button type="button" class="btn ghost xs" disabled=${busy === p.id} onClick=${() => umschalten(p)}>
+          ${busy === p.id ? '…' : p.archiviert ? tr('Zurückholen') : tr('Archivieren')}</button>
+      </span>
     </div>`)}
     <p class="muted small">${tr('Eine archivierte Pipeline steht in keiner Auswahl mehr. Ihre Deals bleiben über die Suche oben, bei Kontakt und Firma und in Sales auffindbar.')}</p>
   </div>`;
@@ -1887,6 +2001,7 @@ function GlobalSearch() {
       if (!stage) return;
       const title = t;
       close();
+      if ((await actions.dealPruefen({ title })) !== 'create') return;
       try {
         const card = await actions.save('cards', { title, project_id: ziel.id, stage_id: stage.id });
         actions.notify(tr('„{title}“ in {name} angelegt.', { title, name: ziel.name }), () => actions.remove('cards', card.id));
@@ -2390,7 +2505,7 @@ function Overview() {
     const dueNow = (c) => (idx.nextAkt(c.id)?.faellig || '9') <= todayStr();
     const collapsed = list.filter((c, i) => i < limit || dueNow(c));
     const shown = showAll[p.id] ? list : collapsed;
-    return html`<div class="todo-group" key=${p.id} style=${`--pc:${p.color}`}>
+    return html`<div class="todo-group" key=${p.id} style=${pcs(p)}>
             <h3 class="group-project">${p.name} <span class="count">${list.length}</span></h3>
             ${shown.map((c) => html`<${TodoRow} key=${c.id} card=${c} noProject />`)}
             ${list.length > collapsed.length ? html`<button class="btn link sm" onClick=${() => setShowAll({ ...showAll, [p.id]: !showAll[p.id] })}>
@@ -2405,7 +2520,7 @@ function Overview() {
     meetings: () => html`<${Tile} id="meetings" title=${tr('Letzte Meetings')}>
           ${recent.map((m) => {
     const pr = idx.project.get(m.project_id);
-    return html`<a key=${m.id} class="mini-card" href=${`#/meeting/${m.id}`} style=${`--pc:${pr?.color || '#888'}`}>
+    return html`<a key=${m.id} class="mini-card" href=${`#/meeting/${m.id}`} style=${pcs(pr)}>
               <span class="mini-title">${m.title}</span>
               <span class="mini-meta"><span class="dot"></span>${shortDate(m.held_at)}${pr ? ` · ${pr.name}` : ''}</span>
             </a>`;
@@ -2554,7 +2669,7 @@ function TodoRow({ card, waiting, follow, noProject, answer }) {
   }
   return html`<div class=${'todo' + (done ? ' done' : '')} role="link" tabindex="0"
       onClick=${() => go(`#/karte/${card.id}`)} onKeyDown=${(e) => { if (e.key === 'Enter') go(`#/karte/${card.id}`); }}
-      style=${`--pc:${pr?.color || '#888'}`}>
+      style=${pcs(pr)}>
     <button class="check" type="button" onClick=${complete} aria-label=${akt ? tr('{0} erledigt', { 0: aktName(akt) }) : tr('Als erledigt markieren')}
       title=${akt ? tr('{0} erledigt, der Deal bleibt', { 0: aktName(akt) }) : tr('Erledigt')}><${Icon} n="check" /></button>
     <div class="todo-main">
@@ -2622,7 +2737,7 @@ function SalesPage({ projectId }) {
     <div class="project-tabs filter">
       <a href="#/sales" class=${'ptab all' + (!project ? ' on' : '')}>${tr('Alle')}<span class="ptab-n">${offenAlle}</span></a>
       ${projects.map((p) => html`<a key=${p.id} href=${`#/sales/${p.id}`} class=${'ptab' + (project?.id === p.id ? ' on' : '')}
-        style=${`--pc:${p.color}`}><span class="dot"></span>${p.name}<span class="ptab-n">${offenJe.get(p.id) || 0}</span></a>`)}
+        style=${pcs(p)}><span class="dot"></span>${p.name}<span class="ptab-n">${offenJe.get(p.id) || 0}</span></a>`)}
     </div>
     <div class="sales-kpis">
       <div class="kpi"><span class="kpi-label">${tr('Offen')}</span><b class="kpi-num">${eur(sum(laufend))}</b>
@@ -2653,7 +2768,7 @@ function SalesPage({ projectId }) {
         </section>`}
         ${!project && jeProjekt.length > 0 && html`<section class="tile">
           <h2>${tr('Offen je Pipeline')}</h2>
-          ${jeProjekt.map((x) => html`<a key=${x.p.id} class="vk-bar-row" href=${`#/sales/${x.p.id}`} style=${`--pc:${x.p.color}`}
+          ${jeProjekt.map((x) => html`<a key=${x.p.id} class="vk-bar-row" href=${`#/sales/${x.p.id}`} style=${pcs(x.p)}
               title=${tr('{name}: {1} in {2}', { name: x.p.name, 1: eur(x.sum), 2: dealsText(x.n) })}>
             <span class="vk-bar-name"><span class="dot"></span>${x.p.name}<span class="muted"> · ${dealsText(x.n)}</span></span>
             <b>${eur(x.sum)}</b>
@@ -2694,7 +2809,7 @@ function SalesRow({ v, card, max = 0, ergebnis = false }) {
     } catch { /* Meldung kommt über fail */ }
   }
   return html`<div class="sales-row" role="link" tabindex="0" onClick=${open} onKeyDown=${(e) => { if (e.key === 'Enter') open(); }}
-      style=${`--pc:${pr?.color || '#888'}`}>
+      style=${pcs(pr)}>
     <div class="sales-row-main">
       <div class="row-title">${card.title}</div>
       <div class="row-sub"><span class="dot"></span>${meta}</div>
@@ -2768,6 +2883,9 @@ function Board({ projectId, archiv = false }) {
   const [labelPick, setLabel] = useStored('crm-l-board', '');
   const [dragId, setDragId] = useState(null);
   const [over, setOver] = useState(null);
+  // Spalten ziehen (v83): welche Spalte gerade gezogen wird und wo sie landen würde ({ id, side })
+  const [dragCol, setDragCol] = useState(null);
+  const [colOver, setColOver] = useState(null);
   const [showAll, setShowAll] = useState({});
   const [mobileStage, setMobileStage] = useState(null);
   const [renaming, setRenaming] = useState(null);
@@ -2876,6 +2994,40 @@ function Board({ projectId, archiv = false }) {
       for (let n = 0; n < order.length; n++) if (order[n].sort !== n) await actions.save('stages', { id: order[n].id, sort: n });
     } catch { /* Meldung kommt über fail */ }
   }
+  // Spalte per Ziehen am Kopf verschieben (v83): vor oder hinter die Zielspalte, je nach Hälfte.
+  // „Erledigt“ bleibt immer hinten. Die neue Reihenfolge steht sofort da und wird danach gespeichert.
+  function colDragOver(e, s) {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    const b = e.currentTarget.getBoundingClientRect();
+    const side = s.is_done || e.clientX < b.left + b.width / 2 ? 'before' : 'after';
+    const next = s.id === dragCol ? null : { id: s.id, side };
+    if (next?.id !== colOver?.id || next?.side !== colOver?.side) setColOver(next);
+  }
+  async function dropStage(ziel) {
+    const moving = cols.find((x) => x.id === dragCol);
+    setDragCol(null);
+    setColOver(null);
+    if (!moving || moving.is_done || !ziel || ziel.id === moving.id) return;
+    const order = cols.filter((x) => x.id !== moving.id);
+    let i = order.findIndex((x) => x.id === ziel.id) + (ziel.side === 'after' ? 1 : 0);
+    const doneAt = order.findIndex((x) => x.is_done);
+    if (doneAt >= 0 && i > doneAt) i = doneAt;
+    order.splice(i, 0, moving);
+    if (order.every((x, n) => x.id === cols[n].id)) return;
+    await Promise.all(order.map((x, n) => (x.sort !== n ? actions.patch('stages', x.id, { sort: n }) : null)));
+  }
+  const colDrag = (s) => (editCols && !s.is_done && renaming?.id !== s.id && !isMobile ? {
+    draggable: true,
+    title: tr('Zum Verschieben ziehen'),
+    onDragStart: (e) => {
+      if (e.target.closest?.('a, input')) { e.preventDefault(); return; }
+      e.dataTransfer.setData('application/x-crm-stage', String(s.id));
+      e.dataTransfer.effectAllowed = 'move';
+      setDragCol(s.id);
+    },
+    onDragEnd: () => { setDragCol(null); setColOver(null); },
+  } : {});
   // Liegen noch Aufgaben drin (auch archivierte), fragt die App, wohin sie sollen. Die Datenbank lehnt das Löschen sonst ab
   async function removeStage(s) {
     if (s.is_done) return;
@@ -2911,7 +3063,7 @@ function Board({ projectId, archiv = false }) {
 
   const projectTabs = html`<div class="project-tabs" ref=${tabsRef}>
     ${projects.map((p) => html`<a key=${p.id} href=${`#/board/${p.id}`} class=${'ptab' + (p.id === project.id ? ' on' : '')}
-      style=${`--pc:${p.color}`} title=${idx.ownsProject(p.id) ? '' : tr('Geteilt von {0}', { 0: idx.userName.get(idx.ownerOf(p.id)) || idx.ownerOf(p.id) })}>
+      style=${pcs(p)} title=${idx.ownsProject(p.id) ? '' : tr('Geteilt von {0}', { 0: idx.userName.get(idx.ownerOf(p.id)) || idx.ownerOf(p.id) })}>
       <span class="dot"></span>${p.name}${!idx.ownsProject(p.id) && html` <${Icon} n="share" />`}</a>`)}
     <button class="ptab add" onClick=${newProject} title=${tr('Pipeline anlegen')} aria-label=${tr('Pipeline anlegen')}>+</button>
   </div>`;
@@ -3033,11 +3185,19 @@ function Board({ projectId, archiv = false }) {
     ${archivHint}
     <div class="board" style=${`--cols:${cols.length + (adding ? 1 : 0)}`} onDragOver=${edgeScroll}>
       ${adding && adding.afterId === null && html`<section class="column col-new">${addForm}</section>`}
-      ${cols.map((s) => html`<section key=${s.id} class=${'column' + (over === s.id ? ' over' : '')}
-          onDragOver=${(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (over !== s.id) setOver(s.id); }}
-          onDragLeave=${(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOver(null); }}
-          onDrop=${(e) => { e.preventDefault(); setOver(null); move(Number(e.dataTransfer.getData('text/plain')), s.id); }}>
-        <header class="col-head">
+      ${cols.map((s) => html`<section key=${s.id} class=${'column' + (over === s.id ? ' over' : '')
+          + (dragCol === s.id ? ' col-dragging' : '') + (colOver?.id === s.id ? ' col-drop-' + colOver.side : '')}
+          onDragOver=${(e) => {
+            if (dragCol) { colDragOver(e, s); return; }
+            e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (over !== s.id) setOver(s.id);
+          }}
+          onDragLeave=${(e) => { if (!e.currentTarget.contains(e.relatedTarget)) { setOver(null); if (colOver?.id === s.id) setColOver(null); } }}
+          onDrop=${(e) => {
+            e.preventDefault();
+            if (dragCol) { dropStage(colOver); return; }
+            setOver(null); move(Number(e.dataTransfer.getData('text/plain')), s.id);
+          }}>
+        <header class="col-head" ...${colDrag(s)}>
           ${renaming?.id === s.id ? renameInput(s) : html`
             ${editCols ? html`<button type="button" class="col-name" onClick=${() => startRename(s)} title=${tr('Spalte umbenennen')}>${stageLabel(s.name)}<${Icon} n="edit" /></button>`
             : html`<span>${stageLabel(s.name)}</span>`}<span class="count">${byStage.get(s.id).length}</span>
@@ -3365,7 +3525,7 @@ function historyText(e, idx) {
 }
 
 function CardSheet({ id, query }) {
-  const { idx, projects, stages, persons, organizations, actions, isGuest, users, me, project_shares, aktivitaeten } = useApp();
+  const { idx, projects, stages, persons, organizations, cards, actions, isGuest, users, me, project_shares, aktivitaeten } = useApp();
   const kannSenden = useKannSenden();
   const isNew = id === 'neu';
   const card = isNew ? null : idx.card.get(Number(id));
@@ -3437,7 +3597,32 @@ function CardSheet({ id, query }) {
   useEffect(() => { if (isNew) titleRef.current?.focus(); }, []);
   // Öffnen zählt als gesehen, damit „Neu“ verschwindet
   useEffect(() => { if (card) actions.markSeen(card.id); }, [card?.id]);
-  const close = () => back(isGuest ? '#/geteilt' : card ? `#/board/${card.project_id}` : `#/board/${form.project_id}`);
+  // Ungespeichertes schützen (v83): Browser-Zurück und Links fragen nach, Strg+S speichert ohne zu schließen.
+  // Die Funktionen kommen über leaveRef, damit die Listener immer den aktuellen Stand sehen.
+  const leaveRef = useRef(null);
+  useEffect(() => {
+    const guard = () => {
+      const l = leaveRef.current;
+      if (!l || !l.unsaved()) return false;
+      l.frage().then((ok) => { if (ok) { routeGuard = null; window.history.back(); } });
+      return true;
+    };
+    routeGuard = guard;
+    const onKey = (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 's' || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      if (!document.querySelector('.ask-overlay')) leaveRef.current?.speichern();
+    };
+    addEventListener('keydown', onKey);
+    return () => {
+      if (routeGuard === guard) routeGuard = null;
+      removeEventListener('keydown', onKey);
+    };
+  }, []);
+  const close = () => {
+    routeGuard = null;
+    back(isGuest ? '#/geteilt' : card ? `#/board/${card.project_id}` : `#/board/${form.project_id}`);
+  };
 
   if (!isNew && !card) {
     return html`<${Sheet} title=${tr('Deal')} onClose=${close}><p class="muted">${tr('Diesen Deal gibt es nicht mehr.')}</p><//>`;
@@ -3455,6 +3640,9 @@ function CardSheet({ id, query }) {
     ? (wertNeu !== (vk?.wert != null ? Number(vk.wert) : null) || (vk?.status === 'verloren' && grundNeu !== (vk.verlustgrund || null)))
     : !!vkStatus);
   const dirty = cardDirty || vkDirty;
+  // Schon beim Tippen ähnliche Deals zeigen (v83), ab 4 Zeichen. Ein Klick öffnet den vorhandenen Deal.
+  const aehnliche = isNew && form.title.trim().length >= 4
+    ? similarDeals({ title: form.title, person_id: form.person_id }, cards, (c) => idx.stage.get(c.stage_id)?.is_done, 3) : [];
   // Wert und Grund sichern, Status nur, wenn es die Zeile noch nicht gibt (dann „In Bearbeitung“)
   async function saveVk(cardId) {
     if (!vkDirty) return;
@@ -3536,34 +3724,67 @@ function CardSheet({ id, query }) {
     const p = idx.person.get(pid);
     setForm((f) => ({ ...f, person_id: pid, org_id: f.org_id || p?.org_id || null }));
   }
+  // Deal, Wert und angefangene Notiz sichern. Ein neuer Deal geht vorher durch die Dublettenprüfung (v83).
+  // Ergebnis: der gespeicherte Deal oder null, wenn nichts gespeichert wurde.
+  async function persist() {
+    const title = form.title.trim();
+    if (!title || busy) return null;
+    if (!card && (await actions.dealPruefen({ title, person_id: form.person_id })) !== 'create') return null;
+    setBusy(true);
+    try {
+      const saved = cardDirty ? await actions.save('cards', { ...(card ? { id: card.id } : {}), ...form, title }) : card;
+      await saveVk(saved.id);
+      if (noteRef.current?.pending() && !(await noteRef.current.save())) return null;
+      return saved;
+    } catch { return null; /* Meldung kommt über fail */ } finally { setBusy(false); }
+  }
+  // Ein neuer Deal bekommt nach dem Anlegen seine eigene Adresse
+  const zumNeuen = (saved) => {
+    routeGuard = null;
+    go(`#/karte/${saved.id}`, true);
+  };
+  // „Speichern“ unten, Enter im Titel und Strg+S: sichern, das Fenster bleibt offen
   async function submit(e) {
-    e.preventDefault();
-    if (!form.title.trim()) return;
-    setBusy(true);
-    try {
-      const saved = cardDirty ? await actions.save('cards', { ...(card ? { id: card.id } : {}), ...form, title: form.title.trim() }) : card;
-      await saveVk(saved.id);
-      if (!card) go(`#/karte/${saved.id}`, true);
-    } catch { /* Meldung kommt über fail */ } finally { setBusy(false); }
+    e?.preventDefault();
+    const saved = await persist();
+    if (saved && !card) zumNeuen(saved);
+    else if (saved && !e) actions.notify(tr('Gespeichert.'));
   }
-  // „Speichern“ oben rechts: Aufgabe und angefangene Notiz sichern, dann schließen. Geht etwas schief, bleibt das Fenster offen.
+  // „Speichern“ oben rechts: alles sichern, dann schließen. Geht etwas schief, bleibt das Fenster offen.
   async function saveAll() {
-    if (!form.title.trim()) return;
-    setBusy(true);
-    try {
-      const saved = cardDirty ? await actions.save('cards', { ...(card ? { id: card.id } : {}), ...form, title: form.title.trim() }) : card;
-      await saveVk(saved.id);
-      if (noteRef.current?.pending() && !(await noteRef.current.save())) return;
-      close();
-    } catch { /* Meldung kommt über fail */ } finally { setBusy(false); }
+    if (await persist()) close();
   }
-  // Zurück-Pfeil und Escape: Ungespeichertes nur nach Rückfrage verwerfen
-  function leave() {
-    const unsaved = (card ? dirty : !!form.title.trim()) || !!noteRef.current?.pending();
-    if (!unsaved || confirm(tr('Ungespeicherte Änderungen verwerfen?'))) close();
+  const unsaved = () => (card ? dirty : !!form.title.trim()) || !!noteRef.current?.pending();
+  // Rückfrage bei Ungespeichertem (v83, statt confirm). true heißt: weitergehen, weil gespeichert oder verworfen.
+  async function frage() {
+    const v = await actions.ask({
+      title: card ? tr('Änderungen speichern?') : tr('Deal anlegen?'),
+      text: card ? tr('An „{title}“ ist noch etwas nicht gespeichert.', { title: card.title }) : tr('Der neue Deal ist noch nicht angelegt.'),
+      buttons: [
+        { label: tr('Weiter bearbeiten'), value: 'cancel', kind: 'ghost' },
+        { label: tr('Verwerfen'), value: 'discard', kind: 'danger' },
+        { label: card ? tr('Speichern') : tr('Anlegen'), value: 'save', kind: 'primary' },
+      ],
+    });
+    if (v === 'discard') return true;
+    if (v === 'save') return !!(await persist());
+    return false;
+  }
+  leaveRef.current = { unsaved, frage, speichern: () => submit() };
+  // Zurück-Pfeil und Escape: Ungespeichertes nur nach Rückfrage
+  async function leave() {
+    if (!unsaved() || (await frage())) close();
   }
   async function archive() {
     try { await actions.save('cards', { id: card.id, archived: !card.archived }); } catch { /* fail */ }
+  }
+  // Deal-Link (v83): öffnet den Deal direkt, in der App auch aus Notizen und Mails heraus
+  async function kopiereLink() {
+    const url = `${APP_URL}#/karte/${card.id}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      actions.notify(tr('Link auf „{title}“ kopiert.', { title: card.title }));
+    } catch { actions.notify(url); }
   }
   // Löschen gibt es seit v79 nicht mehr (wie im beQ-CRM): Ein Deal kommt ins Archiv und lässt sich von dort zurückholen.
   // Teilen mit Gästen (z. B. Geschäftspartner): sie sehen nur diese Karte
@@ -3622,14 +3843,15 @@ function CardSheet({ id, query }) {
       ${answer && html`<div class="notice answer-notice">
         <strong>${tr('Antwort da:')}</strong> ${tr('{name} hat {wann} geschrieben, „{betreff}“.', { name: answer.from_name || answer.from_email, wann: relDate(answer.sent_at).replace(/^\d/, tr('am $&')), betreff: answer.subject || tr('ohne Betreff') })}
         ${tr('Der Hinweis verschwindet, sobald du den Deal änderst, eine Notiz schreibst oder antwortest.')}
-        ${kannSenden && html`<div class="notice-actions"><a class="btn sm" href=${`#/mail/neu?antwort=${answer.email_id}`}
-          onClick=${(e) => { if (dirty && !confirm(tr('Ungespeicherte Änderungen verwerfen?'))) e.preventDefault(); }}><${Icon} n="reply" />${tr('Antworten')}</a></div>`}
+        ${kannSenden && html`<div class="notice-actions"><a class="btn sm" href=${`#/mail/neu?antwort=${answer.email_id}`}><${Icon} n="reply" />${tr('Antworten')}</a></div>`}
       </div>`}
       ${isGuest && !isNew ? html`<h2 class="ev-sheet-title">${form.title}</h2>` : html`
       <label class="field"><span>${tr('Titel')}</span>
         <textarea ref=${titleRef} rows="2" class="title-input" value=${form.title} placeholder=${tr('Was ist zu tun?')}
           onInput=${(e) => set('title', e.target.value)}
-          onKeyDown=${(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.target.form.requestSubmit(); } }}></textarea></label>`}
+          onKeyDown=${(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.target.form.requestSubmit(); } }}></textarea></label>
+      ${aehnliche.length > 0 && html`<p class="dupe-hint"><${Icon} n="copy" /><span>${tr('Gibt es schon ähnlich:')} ${aehnliche.map((h, i) => html`${i ? ', ' : ''}<a key=${h.card.id}
+        href=${`#/karte/${h.card.id}`} onClick=${() => { routeGuard = null; }}>${h.card.title}</a>${h.archived ? html` <span class="muted">${tr('(archiviert)')}</span>` : ''}`)}</span></p>`}`}
       <section class="deal-sec sec-ueberblick">
         <h3 class="deal-sec-h">${tr('Überblick')}</h3>
         ${isGuest && !isNew ? html`<p class="meta">${idx.project.get(form.project_id)?.name}</p>` : html`
@@ -3662,8 +3884,7 @@ function CardSheet({ id, query }) {
           ${person && (person.phones?.length > 0 || (kannSenden && card && person.emails?.[0])) && html`<div class="deal-contact-actions">
             ${(person.phones || []).filter((ph) => telHref(ph)).slice(0, 2).map((ph) => html`<a key=${ph} class="btn sm" href=${telHref(ph)} title=${`${person.name} anrufen`}>
               <${Icon} n="phone" />${person.phones.filter((p) => telHref(p)).length > 1 ? ph : tr('Anrufen')}</a>`)}
-            ${kannSenden && card && person.emails?.[0] && html`<a class="btn sm" href=${`#/mail/neu?an=${encodeURIComponent(person.emails[0])}`}
-              onClick=${(e) => { if (dirty && !confirm(tr('Ungespeicherte Änderungen verwerfen?'))) e.preventDefault(); }}><${Icon} n="mail" />${tr('Mail schreiben')}</a>`}
+            ${kannSenden && card && person.emails?.[0] && html`<a class="btn sm" href=${`#/mail/neu?an=${encodeURIComponent(person.emails[0])}`}><${Icon} n="mail" />${tr('Mail schreiben')}</a>`}
           </div>`}</div>
         <div class="field"><span>${tr('Firma')}</span>
           <${Combobox} items=${organizations} value=${form.org_id} onChange=${(v) => set('org_id', v)} placeholder=${tr('Firma suchen oder neu anlegen')}
@@ -3720,8 +3941,10 @@ function CardSheet({ id, query }) {
     <div class="deal-foot">
       <div class="form-actions">
         <button class="btn primary" form="deal-form" disabled=${busy || !dirty || !form.title.trim()}>${isNew ? tr('Anlegen') : tr('Speichern')}</button>
-        ${card && !isGuest && html`<span class="spacer"></span>
-          <button type="button" class="btn ghost" onClick=${archive}>${card.archived ? tr('Wiederherstellen') : tr('Archivieren')}</button>`}
+        ${card && html`<span class="spacer"></span>
+          <button type="button" class="btn ghost" onClick=${kopiereLink} title=${tr('Link auf diesen Deal kopieren, etwa für eine Mail oder Notiz')}>
+            <${Icon} n="link" />${tr('Link kopieren')}</button>`}
+        ${card && !isGuest && html`<button type="button" class="btn ghost" onClick=${archive}>${card.archived ? tr('Wiederherstellen') : tr('Archivieren')}</button>`}
       </div>
       ${card && html`<p class="meta">${tr('Angelegt')} ${fullDate(card.created_at)} ${tr('· geändert')} ${relDate(card.updated_at)}</p>`}
       ${history.length > 0 && html`<details class="more history"><summary>${tr('Verlauf')} <span class="count">${history.length}</span></summary>
@@ -3848,7 +4071,7 @@ function CardsPanel({ cards, newHref }) {
     const st = idx.stage.get(c.stage_id);
     const pr = idx.project.get(c.project_id);
     return html`<a key=${c.id} class=${'mini-card' + (c.archived ? ' archived' : '') + (st?.is_done ? ' done' : '')}
-        href=${`#/karte/${c.id}`} style=${`--pc:${pr?.color || '#888'}`}>
+        href=${`#/karte/${c.id}`} style=${pcs(pr)}>
       <span class="mini-title">${c.title}</span>
       <span class="mini-meta"><span class="dot"></span>${pr?.name} · ${st?.name}${c.archived ? tr(' · archiviert') : ''}</span>
     </a>`;
@@ -3877,7 +4100,7 @@ function GuestHome() {
     const st = idx.stage.get(c.stage_id);
     const pr = idx.project.get(c.project_id);
     const person = idx.person.get(c.person_id);
-    return html`<a key=${c.id} class=${'mini-card' + (st?.is_done ? ' done' : '')} href=${`#/karte/${c.id}`} style=${`--pc:${pr?.color || '#888'}`}>
+    return html`<a key=${c.id} class=${'mini-card' + (st?.is_done ? ' done' : '')} href=${`#/karte/${c.id}`} style=${pcs(pr)}>
       <span class="mini-title">${c.title}</span>
       <span class="mini-meta"><span class="dot"></span>${[st?.name, person?.name].filter(Boolean).join(' · ')} · ${relDate(c.updated_at)}</span>
       <span class="badges"><${CardBadges} card=${c} /><${TeamMarks} card=${c} /></span>
@@ -3915,6 +4138,24 @@ function findMentions(text, users, me) {
 function highlightMentions(htmlText, users) {
   return users.reduce((out, u) => out.replace(new RegExp(mentionPattern(u).source, 'giu'),
     (m) => `<span class="mention">${m}</span>`), htmlText);
+}
+// Kopierte Deal-Links in Notizen (v83): klickbar und mit dem Titel des Deals statt der langen Adresse.
+// Nur im Text, nicht in Tags und nicht in schon vorhandenen Links.
+const DEAL_LINK_RE = new RegExp(`${escapeRe(APP_URL)}(?:index\\.html)?#/karte/(\\d+)`, 'g');
+function linkDeals(htmlText, idx) {
+  let inA = 0;
+  return htmlText.split(/(<[^>]+>)/).map((part) => {
+    if (part.startsWith('<')) {
+      if (/^<a\b/i.test(part)) inA += 1;
+      else if (/^<\/a>/i.test(part)) inA = Math.max(0, inA - 1);
+      return part;
+    }
+    if (inA) return part;
+    return part.replace(DEAL_LINK_RE, (m, id) => {
+      const c = idx.card.get(Number(id));
+      return `<a href="#/karte/${id}" class="deal-link">${escapeHtml(c ? tr('Deal: {title}', { title: c.title }) : tr('Deal {id}', { id }))}</a>`;
+    });
+  }).join('');
 }
 
 function NotesPanel({ filter, defaults, pendingRef }) {
@@ -4012,7 +4253,7 @@ function NoteItem({ note, showCard, onSave, onDelete }) {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState('');
-  const clean = useMemo(() => highlightMentions(sanitize(note.content), users), [note.content, users]);
+  const clean = useMemo(() => linkDeals(highlightMentions(sanitize(note.content), users), idx), [note.content, users, idx]);
   const long = clean.length > 700;
   const card = showCard && note.card_id ? idx.card.get(note.card_id) : null;
 
@@ -4694,7 +4935,7 @@ function EventsPanel({ personIds }) {
   if (list.length === 0) return null;
   const next = list.filter((e) => !isPast(e)).sort((a, b) => ts(a.start_at) - ts(b.start_at)).slice(0, 3);
   const last = list.filter(isPast).sort((a, b) => ts(b.start_at) - ts(a.start_at)).slice(0, 3);
-  const item = (e) => html`<a key=${e.id} class="mini-card" href=${`#/termin/${e.id}`} style=${`--pc:${e.calendar_color || '#a9b4ae'}`}>
+  const item = (e) => html`<a key=${e.id} class="mini-card" href=${`#/termin/${e.id}`} style=${`--pc:${e.calendar_color || '#a9b4ae'};--pc2:${e.calendar_color || '#a9b4ae'}`}>
     <span class="mini-title">${e.title}</span>
     <span class="mini-meta"><span class="dot"></span>${shortDate(e.start_at)} · ${timeRange(e)}</span></a>`;
   return html`<section class="panel">
@@ -4756,7 +4997,7 @@ function MeetingsList({ projectId }) {
     <div class="project-tabs filter">
       <a href="#/meetings" class=${'ptab all' + (!project ? ' on' : '')}>${tr('Alle')}<span class="ptab-n">${meetings.length}</span></a>
       ${projects.map((p) => html`<a key=${p.id} href=${`#/meetings/${p.id}`} class=${'ptab' + (project?.id === p.id ? ' on' : '')}
-        style=${`--pc:${p.color}`}><span class="dot"></span>${p.name}<span class="ptab-n">${counts.get(p.id) || 0}</span></a>`)}
+        style=${pcs(p)}><span class="dot"></span>${p.name}<span class="ptab-n">${counts.get(p.id) || 0}</span></a>`)}
     </div>
     <div class="toolbar"><${SearchBox} value=${q} onInput=${setQ} placeholder=${tr('Titel, Teilnehmer oder Inhalt')} /></div>
     <div class="list">
@@ -4777,7 +5018,7 @@ function MeetingRow({ meeting: m, showProject }) {
   return html`<a class="row meeting-row" href=${`#/meeting/${m.id}`}>
     <div class="mdate"><b>${d.getDate()}</b><span>${d.toLocaleDateString(locale(), { month: 'short' }).replace('.', '')}</span></div>
     <div class="row-main"><div class="row-title">${m.title}</div>${sub && html`<div class="row-sub">${sub}</div>`}</div>
-    ${showProject && pr && html`<span class="pchip" style=${`--pc:${pr.color}`}><span class="dot"></span>${pr.name}</span>`}
+    ${showProject && pr && html`<span class="pchip" style=${pcs(pr)}><span class="dot"></span>${pr.name}</span>`}
   </a>`;
 }
 
@@ -4868,12 +5109,16 @@ function MeetingSheet({ meeting: m }) {
     const cols = stages.filter((s) => s.project_id === pid).sort(bySort);
     return cols.find((s) => stageKind(s) === wanted) || cols.find((s) => stageKind(s) === 'todo') || cols[0];
   }
-  async function toBoard(it) {
+  // Einzeln: erst die Dublettenprüfung (v83). „Alle aufs Board“ fragt nicht je Punkt, überspringt aber
+  // Punkte, die es mit gleichem Titel schon als Deal gibt.
+  async function toBoard(it, einzeln = true) {
     const pid = projects.find((p) => p.id === m.project_id)?.id || projects.find((p) => norm(p.name) === 'allgemein')?.id || projects[0]?.id;
     const ownerFirst = norm(it.owner).split(' ')[0];
     const person = it.mine
       ? (linked.length === 1 ? linked[0].p : null)
       : linked.map((x) => x.p).find((p) => ownerFirst && norm(p.name).split(' ').includes(ownerFirst)) || null;
+    if (einzeln && (await actions.dealPruefen({ title: it.text, person_id: person?.id ?? null })) !== 'create') return;
+    if (!einzeln && cards.some((c) => titleMatch(c.title, it.text) === 3)) return;
     try {
       await actions.save('cards', {
         title: it.text, project_id: pid, stage_id: stageFor(pid, it.mine ? 'todo' : 'waiting').id,
@@ -4882,7 +5127,7 @@ function MeetingSheet({ meeting: m }) {
     } catch { /* fail */ }
   }
   async function allToBoard() {
-    for (const it of mine.filter((x) => !onBoard.has(norm(x.text)))) await toBoard(it);
+    for (const it of mine.filter((x) => !onBoard.has(norm(x.text)))) await toBoard(it, false);
   }
   const itemRow = (it, i) => {
     const card = onBoard.get(norm(it.text));
@@ -4955,7 +5200,7 @@ function MeetingsPanel({ ids }) {
     <h3>${tr('Meetings')} <span class="count">${list.length}</span></h3>
     ${(all ? list : list.slice(0, 5)).map((m) => {
     const pr = idx.project.get(m.project_id);
-    return html`<a key=${m.id} class="mini-card" href=${`#/meeting/${m.id}`} style=${`--pc:${pr?.color || '#888'}`}>
+    return html`<a key=${m.id} class="mini-card" href=${`#/meeting/${m.id}`} style=${pcs(pr)}>
         <span class="mini-title">${m.title}</span>
         <span class="mini-meta"><span class="dot"></span>${shortDate(m.held_at)}${pr ? ` · ${pr.name}` : ''}</span>
       </a>`;
