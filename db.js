@@ -292,7 +292,7 @@ const KEY = 'crm-demo-v13';
 const TABLES = ['projects', 'stages', 'organizations', 'persons', 'cards', 'notes', 'meetings', 'meeting_persons',
   'emails', 'email_persons', 'events', 'event_persons', 'card_shares', 'project_shares', 'card_events', 'card_seen',
   'nachfass_aus', 'nutzer_gesehen', 'nutzer_einstellungen', 'aktivitaeten', 'verkauf',
-  'kampagnen', 'kampagne_schritte', 'kampagne_kontakte', 'sperrliste', 'angeheftet', 'kampagne_versand'];
+  'kampagnen', 'kampagne_schritte', 'kampagne_kontakte', 'sperrliste', 'angeheftet', 'kampagne_versand', 'mail_vorlagen'];
 // Zum Ausprobieren der Gast-Ansicht: ?demo&gast in der Adresse
 const DEMO_GUEST = new URLSearchParams(location.search).has('gast');
 const DEMO_USERS = [

@@ -69,6 +69,31 @@ addEventListener('click', (e) => {
   go(u.hash);
 });
 
+// Anruf mit dem Handy (v84, wie im beQ CRM): Ein Klick auf eine Nummer merkt sich den Anruf. Verlässt man die App
+// (Telefon-App) und kommt nach mindestens 3 Sekunden zurück, fragt sie „Anruf eintragen?“ (AnrufNachfrage in Main).
+// Gemerkt wird höchstens 3 Stunden, auch über ein Neuladen hinweg (sessionStorage).
+const ANRUF_KEY = 'crm-anruf';
+const ANRUF_MAX = 3 * 3600e3;
+let offenerAnruf = (() => {
+  try {
+    const a = JSON.parse(sessionStorage.getItem(ANRUF_KEY) || 'null');
+    return a && Date.now() - a.at < ANRUF_MAX ? { ...a, weg: true } : null;
+  } catch { return null; }
+})();
+function merkeAnruf(a) {
+  offenerAnruf = a;
+  try { if (a) sessionStorage.setItem(ANRUF_KEY, JSON.stringify(a)); else sessionStorage.removeItem(ANRUF_KEY); } catch { /* egal */ }
+}
+addEventListener('click', (e) => {
+  const a = e.target.closest?.('a[href^="tel:"]');
+  if (!a || e.defaultPrevented) return;
+  merkeAnruf({ nummer: a.getAttribute('href').slice(4), personId: Number(a.dataset.person) || null,
+    cardId: Number(a.dataset.card) || null, at: Date.now(), weg: false });
+}, true);
+const anrufWeg = () => { if (offenerAnruf && !offenerAnruf.weg) merkeAnruf({ ...offenerAnruf, weg: true }); };
+addEventListener('blur', anrufWeg);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') anrufWeg(); });
+
 function useRoute() {
   const read = () => location.hash.slice(1) || '/heute';
   const [hash, setHash] = useState(read);
@@ -209,6 +234,9 @@ const aktName = (a) => (a.titel || '').trim() || AKT[a.art]?.label || tr('Aktivi
 const aktZeit = (a) => (a.uhrzeit ? String(a.uhrzeit).slice(0, 5) : '');
 const byAkt = (a, b) => a.faellig.localeCompare(b.faellig) || (aktZeit(a) || '99').localeCompare(aktZeit(b) || '99') || a.id - b.id;
 const AKT_SCHRITTE = [[0, tr('Heute')], [1, tr('Morgen')], [3, tr('In 3 Tagen')], [7, tr('In 1 Woche')], [14, tr('In 2 Wochen')]];
+// Ergebnis eines Anrufs (45_vorlagen_anrufe.sql, v84)
+const ANRUF_ERGEBNIS = [['erreicht', tr('Erreicht')], ['nicht_erreicht', tr('Nicht erreicht')], ['mailbox', tr('Mailbox')]];
+const ergebnisName = (a) => (a?.art === 'anruf' && a.ergebnis ? ANRUF_ERGEBNIS.find(([k]) => k === a.ergebnis)?.[1] || '' : '');
 
 // Spaltenart aus dem Namen: To-Dos, Ongoing, Feedback von Anderen, Zukünftig, Erledigt
 function stageKind(stage) {
@@ -668,7 +696,8 @@ function Main({ session }) {
     try {
       const [projects, stages, organizations, persons, allCards, meetings, meeting_persons, events, event_persons,
         card_shares, role, users, project_shares, card_events, card_seen, file_counts, claude, antworten, postfach_neu, einstellungen,
-        aktivitaeten, verkauf, angeheftet, kampagnen, kampagne_schritte, kampagne_kontakte, sperrliste, kampagne_versand] = await Promise.all([
+        aktivitaeten, verkauf, angeheftet, kampagnen, kampagne_schritte, kampagne_kontakte, sperrliste, kampagne_versand,
+        mail_vorlagen] = await Promise.all([
         ...['projects', 'stages', 'organizations', 'persons', 'cards'].map((t) => db.list(t)),
         db.list('meetings', {}, MEETING_COLUMNS),
         db.list('meeting_persons'),
@@ -693,6 +722,8 @@ function Main({ session }) {
         ...['kampagnen', 'kampagne_schritte', 'kampagne_kontakte', 'sperrliste'].map((t) => db.list(t).catch(() => [])),
         // Versandprotokoll (43_kampagnen_automatik.sql)
         db.list('kampagne_versand').catch(() => []),
+        // Eigene Mailvorlagen (45_vorlagen_anrufe.sql)
+        db.list('mail_vorlagen').catch(() => []),
       ]);
       projects.sort(bySort);
       stages.sort(bySort);
@@ -708,7 +739,8 @@ function Main({ session }) {
         // Werte und Status (32_verkauf.sql) bekommt ein Gast von der Datenbank nicht, in der Demo auch nicht
         verkauf: role === 'gast' ? [] : verkauf || [],
         angeheftet: angeheftet || [],
-        kampagnen, kampagne_schritte, kampagne_kontakte, sperrliste, kampagne_versand });
+        kampagnen, kampagne_schritte, kampagne_kontakte, sperrliste, kampagne_versand,
+        mail_vorlagen: (mail_vorlagen || []).sort((a, b) => a.name.localeCompare(b.name, 'de')) });
       setLoadError(null);
     } catch (e) {
       setLoadError(friendly(e));
@@ -1005,6 +1037,59 @@ function Main({ session }) {
       },
     };
   }, [load, fail, refreshCounts]);
+
+  // „Anruf eintragen?“ (v84): nach einem Anruf mit dem Handy, sobald die App wieder vorne ist. Ziel ist der Deal,
+  // von dem aus angerufen wurde, sonst der einzige offene Deal des Kontakts, sonst der Kontakt selbst.
+  useEffect(() => {
+    if (!data) return undefined;
+    const frag = async () => {
+      const a = offenerAnruf;
+      const d = dataRef.current;
+      if (!a || !a.weg || document.visibilityState !== 'visible' || !d || d.role === 'gast') return;
+      if (document.querySelector('.ask-overlay')) return;
+      merkeAnruf(null);
+      const alter = Date.now() - a.at;
+      if (alter < 3000 || alter > ANRUF_MAX) return;
+      const nr = (x) => (telHref(x) || '').slice(4).split(',')[0];
+      const person = d.persons.find((p) => p.id === a.personId)
+        || d.persons.find((p) => (p.phones || []).some((ph) => nr(ph) === a.nummer.split(',')[0]));
+      const erledigt = new Set(d.stages.filter((x) => x.is_done).map((x) => x.id));
+      let card = a.cardId ? d.cards.find((c) => c.id === a.cardId) : null;
+      if (!card && person) {
+        const offen = d.cards.filter((c) => c.person_id === person.id && !c.archived && !erledigt.has(c.stage_id));
+        if (offen.length === 1) [card] = offen;
+      }
+      if (!card && !person) return;
+      const zeit = new Date(a.at);
+      const zwei = (n) => String(n).padStart(2, '0');
+      const v = await actions.ask({
+        title: tr('Anruf eintragen?'),
+        text: `${tr('{name}, {zeit} Uhr.', { name: person?.name || a.nummer, zeit: `${zwei(zeit.getHours())}:${zwei(zeit.getMinutes())}` })} ${card
+          ? tr('Kommt als erledigter Anruf an den Deal „{title}“.', { title: card.title }) : tr('Kommt als erledigter Anruf an den Kontakt.')}`,
+        body: (done) => html`<div class="ask-choices" role="group" aria-label=${tr('Ergebnis des Anrufs')}>${ANRUF_ERGEBNIS.map(([k, l]) => html`<button
+          type="button" key=${k} class=${'btn' + (k === 'erreicht' ? ' primary' : '')} onClick=${() => done(k)}>${l}</button>`)}</div>`,
+        buttons: [{ label: tr('Nicht eintragen'), value: 'cancel', kind: 'ghost' }],
+      });
+      if (!ANRUF_ERGEBNIS.some(([k]) => k === v)) return;
+      try {
+        await actions.aktAnlegen({
+          card_id: card?.id ?? null, person_id: card ? null : person.id, org_id: card ? null : person.org_id ?? null,
+          art: 'anruf', faellig: `${zeit.getFullYear()}-${zwei(zeit.getMonth() + 1)}-${zwei(zeit.getDate())}`,
+          uhrzeit: `${zwei(zeit.getHours())}:${zwei(zeit.getMinutes())}`, erledigt_at: new Date().toISOString(),
+          erledigt_von: (session?.user?.email || '').toLowerCase(), ergebnis: v,
+        });
+        setToast({ text: tr('Anruf eingetragen: {0}.', { 0: ANRUF_ERGEBNIS.find(([k]) => k === v)[1] }) });
+      } catch { /* Meldung kommt über fail */ }
+    };
+    addEventListener('focus', frag);
+    document.addEventListener('visibilitychange', frag);
+    const t = setTimeout(frag, 800);
+    return () => {
+      removeEventListener('focus', frag);
+      document.removeEventListener('visibilitychange', frag);
+      clearTimeout(t);
+    };
+  }, [data === null, actions]);
 
   const idx = useMemo(() => {
     if (!data) return null;
@@ -1578,6 +1663,48 @@ function PushSettings() {
 }
 
 // Terminlink für den Knopf im Mailfenster: ein Standard-Link, auf Wunsch ein eigener je Postfach, und der Satz davor
+// Mailvorlagen (v84): eigene Vorlagen mit Platzhaltern, nur für die Person selbst (45_vorlagen_anrufe.sql)
+function MailVorlagenSettings() {
+  const { mail_vorlagen: vorlagen = [], actions } = useApp();
+  const [form, setForm] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+  async function save() {
+    if (!form.name.trim() || !form.text.trim() || busy) return;
+    setBusy(true);
+    try {
+      await actions.save('mail_vorlagen', { ...(form.id ? { id: form.id } : {}), name: form.name.trim(), betreff: form.betreff.trim() || null, text: form.text.trim() });
+      setForm(null);
+    } catch { /* Meldung kommt über fail */ } finally { setBusy(false); }
+  }
+  async function remove() {
+    const v = await actions.ask({
+      title: tr('Vorlage löschen?'), text: tr('„{name}“ ist danach weg. Gesendete Mails bleiben, wie sie sind.', { name: form.name }),
+      buttons: [{ label: tr('Abbrechen'), value: 'cancel', kind: 'ghost' }, { label: tr('Löschen'), value: 'ok', kind: 'danger' }],
+    });
+    if (v !== 'ok') return;
+    try { await actions.drop('mail_vorlagen', form.id); setForm(null); } catch { /* Meldung kommt über fail */ }
+  }
+  return html`<div class="field"><span>${tr('Mailvorlagen')}</span>
+    <p class="muted small">${tr('Eigene Vorlagen für Mails. Im Mailfenster setzt „Vorlage“ sie ein. Andere CRM-Nutzer sehen deine Vorlagen nicht.')}</p>
+    ${vorlagen.map((v) => (form?.id === v.id ? null : html`<button type="button" key=${v.id} class="vorlage-zeile" onClick=${() => setForm({ ...v, betreff: v.betreff || '' })}>
+      <b>${v.name}</b><span class="muted small">${v.betreff || String(v.text).split('\n')[0]}</span></button>`))}
+    ${form ? html`<div class="vorlage-form">
+      <label class="field"><span>${tr('Name')}</span><input value=${form.name} maxlength="120" onInput=${(e) => set('name', e.target.value)} /></label>
+      <label class="field"><span>${tr('Betreff')}</span><input value=${form.betreff} maxlength="500" onInput=${(e) => set('betreff', e.target.value)} /></label>
+      <label class="field"><span>${tr('Text')}</span><textarea rows="8" value=${form.text} onInput=${(e) => set('text', e.target.value)}
+        placeholder=${tr('Hallo {{vorname|zusammen}},\n\n…')}></textarea></label>
+      <p class="muted small">${tr('Platzhalter: {{vorname}}, {{nachname}}, {{name}}, {{firma}}, {{deal}} und {{ich}} für deinen Vornamen. Mit {{vorname|Ersatz}} steht der Ersatz da, wenn der Vorname fehlt. Die Werte kommen vom ersten Empfänger, wenn er Kontakt im CRM ist, und vom Deal, aus dem du die Mail schreibst.')}</p>
+      <div class="form-actions">
+        <button type="button" class="btn primary" disabled=${busy || !form.name.trim() || !form.text.trim()} onClick=${save}>${tr('Speichern')}</button>
+        <button type="button" class="btn link" onClick=${() => setForm(null)}>${tr('Abbrechen')}</button>
+        ${form.id && html`<span class="spacer"></span><button type="button" class="btn ghost danger" onClick=${remove}>${tr('Löschen')}</button>`}
+      </div></div>`
+    : html`<div class="form-actions"><button type="button" class="btn" onClick=${() => setForm({ name: '', betreff: '', text: '' })}>
+      <${Icon} n="plus" />${tr('Neue Vorlage')}</button></div>`}
+  </div>`;
+}
+
 function TerminLinkSettings() {
   const { einstellungen, actions } = useApp();
   const konten = useGoogleKonten().filter((k) => k.darf_senden);
@@ -1754,6 +1881,7 @@ function SettingsSheet({ onLogout }) {
       <${GoogleAccounts} />
       ${!isGuest && html`<${KalenderSettings} />`}
       ${!isGuest && html`<${TerminLinkSettings} />`}
+      ${!isGuest && html`<${MailVorlagenSettings} />`}
       ${!isGuest && html`<${ProjekteSettings} />`}
       <div class="field"><span>${tr('Zwei-Faktor')}</span>
         ${newFactor ? html`
@@ -2260,15 +2388,15 @@ function telHref(ph) {
   return 'tel:' + d + (durchwahl ? ',' + durchwahl : '');
 }
 // Kleines Telefon-Symbol am Ende einer Zeile in Kontaktliste und Firma (Wunsch 08.11.2026)
-const RowCall = ({ phone, name }) => (telHref(phone) ? html`<a class="icon-btn row-call" href=${telHref(phone)}
+const RowCall = ({ phone, name, personId }) => (telHref(phone) ? html`<a class="icon-btn row-call" href=${telHref(phone)} data-person=${personId || ''}
   title=${`${name} anrufen: ${phone}`} aria-label=${`${name} anrufen`}><${Icon} n="phone" /></a>` : null);
 
-function ContactActions({ phones = [], emails = [], website }) {
+function ContactActions({ phones = [], emails = [], website, personId }) {
   const kannSenden = useKannSenden();
   if (!phones.length && !emails.length && !website) return null;
   return html`<div class="contact-actions">
     ${phones.map((ph) => html`<span class="btn-group" key=${'t' + ph}>
-      ${telHref(ph) ? html`<a class="btn" href=${telHref(ph)}><${Icon} n="phone" />${ph}</a>`
+      ${telHref(ph) ? html`<a class="btn" href=${telHref(ph)} data-person=${personId || ''}><${Icon} n="phone" />${ph}</a>`
     : html`<span class="btn static" title=${tr('Nicht wählbar, bitte die Nummer prüfen')}><${Icon} n="phone" />${ph}</span>`}
       ${waNumber(ph) && html`<a class="btn" href=${'https://wa.me/' + waNumber(ph)} target="_blank" rel="noopener" title=${tr('WhatsApp')} aria-label=${tr('WhatsApp')}><${Icon} n="chat" /></a>`}
     </span>`)}
@@ -3876,15 +4004,16 @@ function CardSheet({ id, query }) {
           <${MultiPick} options=${assigneeOptions} value=${form.assignees} onToggle=${toggleAssignee} empty=${tr('Niemand')} /></div>`}
         ${isGuest ? html`${(person || org) && html`<div class="field"><span>${tr('Kontakt')}</span>
           <p class="small">${[person?.name, org?.name].filter(Boolean).join(' · ')}</p>
-          ${person && html`<${ContactActions} phones=${person.phones} emails=${person.emails} />`}</div>`}` : html`
+          ${person && html`<${ContactActions} phones=${person.phones} emails=${person.emails} personId=${person.id} />`}</div>`}` : html`
         <div class="field"><span>${tr('Kontakt')}</span>
           <${Combobox} items=${persons} value=${form.person_id} onChange=${pickPerson} placeholder=${tr('Kontakt suchen oder neu anlegen')}
             label=${(p) => p.name} sub=${(p) => idx.org.get(p.org_id)?.name} href=${(p) => `#/kontakt/${p.id}`}
             onCreate=${async (name) => (await actions.save('persons', { name })).id} />
           ${person && (person.phones?.length > 0 || (kannSenden && card && person.emails?.[0])) && html`<div class="deal-contact-actions">
-            ${(person.phones || []).filter((ph) => telHref(ph)).slice(0, 2).map((ph) => html`<a key=${ph} class="btn sm" href=${telHref(ph)} title=${`${person.name} anrufen`}>
+            ${(person.phones || []).filter((ph) => telHref(ph)).slice(0, 2).map((ph) => html`<a key=${ph} class="btn sm" href=${telHref(ph)} title=${`${person.name} anrufen`}
+              data-person=${person.id} data-card=${card?.id || ''}>
               <${Icon} n="phone" />${person.phones.filter((p) => telHref(p)).length > 1 ? ph : tr('Anrufen')}</a>`)}
-            ${kannSenden && card && person.emails?.[0] && html`<a class="btn sm" href=${`#/mail/neu?an=${encodeURIComponent(person.emails[0])}`}><${Icon} n="mail" />${tr('Mail schreiben')}</a>`}
+            ${kannSenden && card && person.emails?.[0] && html`<a class="btn sm" href=${`#/mail/neu?an=${encodeURIComponent(person.emails[0])}&karte=${card.id}`}><${Icon} n="mail" />${tr('Mail schreiben')}</a>`}
           </div>`}</div>
         <div class="field"><span>${tr('Firma')}</span>
           <${Combobox} items=${organizations} value=${form.org_id} onChange=${(v) => set('org_id', v)} placeholder=${tr('Firma suchen oder neu anlegen')}
@@ -3971,12 +4100,13 @@ function AktivitaetenPanel({ list, neu, mitDeal = false, cls = '', children }) {
   const offen = list.filter((a) => !a.erledigt_at).sort(byAkt);
   const erledigt = list.filter((a) => a.erledigt_at).sort((a, b) => ts(b.erledigt_at) - ts(a.erledigt_at));
   const start = (a, art = 'wiedervorlage') => setForm(a
-    ? { id: a.id, art: a.art, faellig: a.faellig, uhrzeit: aktZeit(a), titel: a.titel || '' }
-    : { art, faellig: addDays(today, 3), uhrzeit: '', titel: '' });
+    ? { id: a.id, art: a.art, faellig: a.faellig, uhrzeit: aktZeit(a), titel: a.titel || '', ergebnis: a.ergebnis || null }
+    : { art, faellig: addDays(today, 3), uhrzeit: '', titel: '', ergebnis: null });
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
   async function save() {
     if (!form.faellig || busy) return;
-    const row = { art: form.art, faellig: form.faellig, uhrzeit: form.uhrzeit || null, titel: form.titel.trim() || null };
+    const row = { art: form.art, faellig: form.faellig, uhrzeit: form.uhrzeit || null, titel: form.titel.trim() || null,
+      ergebnis: form.art === 'anruf' ? form.ergebnis || null : null };
     setBusy(true);
     try {
       if (form.id) await actions.aktAendern(list.find((x) => x.id === form.id), row);
@@ -4024,6 +4154,10 @@ function AktivitaetenPanel({ list, neu, mitDeal = false, cls = '', children }) {
       </div>
       <input ref=${textRef} class="akt-text" value=${form.titel} onInput=${(e) => set('titel', e.target.value)} onKeyDown=${keys}
         placeholder=${tr('Worum geht es? Leer heißt „{0}“', { 0: AKT[form.art]?.label })} />
+      ${form.art === 'anruf' && html`<div class="akt-ergebnis" role="group" aria-label=${tr('Ergebnis des Anrufs')}>
+        <span class="muted small">${tr('Ergebnis')}</span>
+        ${ANRUF_ERGEBNIS.map(([k, l]) => html`<button type="button" key=${k} class=${'chip toggle' + (form.ergebnis === k ? ' on' : '')}
+          onClick=${() => set('ergebnis', form.ergebnis === k ? null : k)}>${l}</button>`)}</div>`}
       <div class="form-actions">
         <button type="button" class="btn primary sm" disabled=${busy || !form.faellig} onClick=${save}>${form.id ? tr('Speichern') : tr('Anlegen')}</button>
         <button type="button" class="btn link sm" onClick=${() => setForm(null)}>${tr('Abbrechen')}</button>
@@ -4046,7 +4180,8 @@ function AktivitaetenPanel({ list, neu, mitDeal = false, cls = '', children }) {
     ${erledigt.length > 0 && html`<details class="more akt-done"><summary>${tr('Erledigt')} <span class="count">${erledigt.length}</span></summary>
       ${erledigt.slice(0, 30).map((a) => html`<div class="akt-row done" key=${a.id}>
         <span class="akt-ico"><${Icon} n=${AKT[a.art]?.icon || 'bell'} /></span>
-        <span class="akt-title">${aktName(a)}</span>
+        <button type="button" class="akt-title akt-title-btn" onClick=${() => start(a)} title=${tr('Ändern')}>${aktName(a)}</button>
+        ${ergebnisName(a) && html`<span class=${'akt-erg erg-' + a.ergebnis}>${ergebnisName(a)}</span>`}
         <span class="muted small">${shortDate(a.erledigt_at)}</span>
         ${bezug(a)}
         <button type="button" class="btn link sm" onClick=${() => actions.aktAendern(a, { erledigt_at: null, erledigt_von: null })}>${tr('Wieder öffnen')}</button>
@@ -5641,7 +5776,11 @@ const alsLink = (s) => { const v = String(s || '').trim(); return !v ? '' : /^ht
 const istLink = (s) => /^https?:\/\/[^\s/]+\.[^\s]+$/i.test(s);
 
 function MailSheet({ query }) {
-  const { actions, me, einstellungen } = useApp();
+  const { actions, me, einstellungen, mail_vorlagen: vorlagen = [], persons, idx, users } = useApp();
+  // Vorlagen (v84): Auswahl unter dem Text, „Als Vorlage speichern“ mit Namen
+  const [vorlagenAuf, setVorlagenAuf] = useState(false);
+  const [vorlageName, setVorlageName] = useState(null);
+  const karteId = Number(query.get('karte')) || null;
   const [linkFrage, setLinkFrage] = useState(false);
   const [neuerLink, setNeuerLink] = useState('');
   const linkRef = useRef(null);
@@ -5735,6 +5874,47 @@ function MailSheet({ query }) {
     } catch { /* Meldung kommt über fail */ }
   }
 
+  // Werte für die Platzhalter: erster Empfänger, wenn er Kontakt im CRM ist, der Deal, aus dem die Mail kommt, und ich
+  function vorlagenWerte() {
+    const erste = adressTeile(an)[0] || '';
+    const adr = (erste.match(/<([^<>]+)>\s*$/)?.[1] || erste).trim().toLowerCase();
+    const p = adr && persons.find((x) => (x.emails || []).some((e) => e.toLowerCase() === adr));
+    const teile = String(p?.name || '').split(/\s+/).filter((t) => t && !KK_TITEL.test(t));
+    const card = karteId ? idx.card.get(karteId) : null;
+    return {
+      vorname: teile[0] || '', nachname: teile.length > 1 ? teile.at(-1) : '', name: teile.join(' '),
+      firma: firmaKurz(idx.org.get(p?.org_id)?.name), deal: card?.title || '',
+      ich: users.find((u) => u.email === me)?.name?.split(/\s+/)[0] || '',
+    };
+  }
+  async function vorlageEinsetzen(v) {
+    setVorlagenAuf(false);
+    if (text.trim()) {
+      const ok = await actions.ask({
+        title: tr('Text ersetzen?'), text: tr('Im Mailtext steht schon etwas. Die Vorlage „{name}“ ersetzt ihn.', { name: v.name }),
+        buttons: [{ label: tr('Abbrechen'), value: 'cancel', kind: 'ghost' }, { label: tr('Ersetzen'), value: 'ok', kind: 'primary' }],
+      });
+      if (ok !== 'ok') return;
+    }
+    const werte = vorlagenWerte();
+    setText(fuelleVorlage(v.text, werte));
+    if (v.betreff && !betreff.trim()) setBetreff(fuelleVorlage(v.betreff, werte));
+    const leer = [...new Set([...`${v.betreff || ''}\n${v.text}`.matchAll(KK_PLATZHALTER)]
+      .filter((m) => !m[2] && m[1].toLowerCase() in werte && !werte[m[1].toLowerCase()]).map((m) => `{{${m[1]}}}`))];
+    if (leer.length) actions.notify(tr('Ohne Wert geblieben: {0}. Bitte den Text prüfen.', { 0: leer.join(', ') }));
+    requestAnimationFrame(() => textRef.current?.focus());
+  }
+  async function alsVorlageSpeichern() {
+    const name = (vorlageName || '').trim();
+    if (!name || !text.trim()) return;
+    try {
+      await actions.save('mail_vorlagen', { name, betreff: betreff.replace(/^\s*(re|aw|antw):\s*/i, '').trim() || null, text: text.trim() });
+      actions.notify(tr('Vorlage „{name}“ gespeichert.', { name }));
+      setVorlageName(null);
+      setVorlagenAuf(false);
+    } catch { /* Meldung kommt über fail */ }
+  }
+
   const zitatKopf = orig ? tr('Am {0} schrieb {1}:', { 0: fullDate(orig.sent_at), 1: orig.from_name ? `${orig.from_name} <${orig.from_email}>` : orig.from_email }) : '';
   const aktiv = boxes?.find((b) => b.address === von);
   const leer = !adressTeile(an).length && !adressTeile(cc).length && !adressTeile(bcc).length;
@@ -5787,7 +5967,25 @@ function MailSheet({ query }) {
         <button type="button" class="btn sm" onClick=${terminKnopf}
           title=${terminLink ? tr('Fügt deinen Terminlink ein: {terminLink}', { terminLink }) : tr('Terminlink einmal hinterlegen, danach fügt der Knopf ihn ein')}>
           <${Icon} n="calendar" />${tr('Terminlink')}</button>
+        <button type="button" class=${'btn sm' + (vorlagenAuf ? ' on' : '')} aria-expanded=${vorlagenAuf} onClick=${() => setVorlagenAuf(!vorlagenAuf)}>
+          <${Icon} n="file" />${tr('Vorlage')}</button>
       </div>
+      ${vorlagenAuf && html`<div class="vorlagen-pick">
+        ${vorlagen.length ? vorlagen.map((v) => html`<button type="button" key=${v.id} class="vorlage-zeile" onClick=${() => vorlageEinsetzen(v)}>
+          <b>${v.name}</b><span class="muted small">${v.betreff || String(v.text).split('\n')[0]}</span></button>`)
+    : html`<p class="muted small">${tr('Noch keine Vorlagen. Schreib einen Text und speichere ihn hier als Vorlage, oder leg Vorlagen in den Einstellungen an.')}</p>`}
+        ${vorlageName === null ? html`<div class="form-actions">
+          <button type="button" class="btn sm" disabled=${!text.trim()} onClick=${() => setVorlageName('')}
+            title=${text.trim() ? '' : tr('Erst einen Text schreiben')}>${tr('Text als Vorlage speichern')}</button>
+          <a class="btn link sm" href="#/einstellungen" onClick=${() => setVorlagenAuf(false)}>${tr('Vorlagen verwalten')}</a></div>`
+    : html`<div class="vorlage-neu">
+          <input value=${vorlageName} placeholder=${tr('Name der Vorlage, etwa „Erstkontakt“')} aria-label=${tr('Name der Vorlage')}
+            onInput=${(e) => setVorlageName(e.target.value)}
+            onKeyDown=${(e) => { if (e.key === 'Enter') { e.preventDefault(); alsVorlageSpeichern(); } if (e.key === 'Escape') { e.stopPropagation(); setVorlageName(null); } }} />
+          <button type="button" class="btn primary sm" disabled=${!vorlageName.trim()} onClick=${alsVorlageSpeichern}>${tr('Speichern')}</button>
+          <button type="button" class="btn link sm" onClick=${() => setVorlageName(null)}>${tr('Abbrechen')}</button>
+          <p class="muted small">${tr('Namen und Firma im Text am besten vorher durch Platzhalter ersetzen, etwa {{vorname}} oder {{firma}}.')}</p></div>`}
+      </div>`}
       ${linkFrage && html`<div class="termin-frage">
         <label class="field"><span>${tr('Dein Terminlink')}</span>
           <input ref=${linkRef} type="url" inputmode="url" autocomplete="url" placeholder="https://calendly.com/dein-name/30min" value=${neuerLink}
@@ -6784,7 +6982,7 @@ function PersonRow({ person }) {
     <div class="row-main"><div class="row-title">${person.name}</div>${sub && html`<div class="row-sub">${sub}</div>`}</div>
     ${chips.length > 0 && html`<div class="row-labels">${chips.map(([l, s]) => html`<span class=${'chip' + (s ? ' dashed' : '')}
       key=${l} title=${s ? tr('Vorschlag, noch nicht übernommen') : null}>${l}${s ? '?' : ''}</span>`)}</div>`}
-  </a><${RowCall} phone=${person.phones[0]} name=${person.name} /></div>`;
+  </a><${RowCall} phone=${person.phones[0]} name=${person.name} personId=${person.id} /></div>`;
 }
 
 function PersonPage({ person: p }) {
@@ -6816,7 +7014,7 @@ function PersonPage({ person: p }) {
       <${ClaudeButton} prompt=${claudeAsk.person(p)} cls="btn" />
       <a class="btn" href=${`#/kontakt/${p.id}/bearbeiten`}>${tr('Bearbeiten')}</a>
     </div>
-    <${ContactActions} phones=${p.phones} emails=${p.emails} />
+    <${ContactActions} phones=${p.phones} emails=${p.emails} personId=${p.id} />
     ${p.emails.length > 0 && html`<div class="contact-actions">
       <a class="btn" href=${`#/termin/neu?gast=${p.id}`}><${Icon} n="calendar" />${tr('Termin einladen')}</a>
     </div>`}
@@ -7230,7 +7428,7 @@ function OrgPage({ org: o }) {
           ${people.map((p) => html`<div key=${p.id} class="row-wrap compact"><a class="row compact" href=${`#/kontakt/${p.id}`}>
             <${Avatar} name=${p.name} /><div class="row-main"><div class="row-title">${p.name}</div>
             ${(p.phones[0] || p.emails[0]) && html`<div class="row-sub">${p.phones[0] || p.emails[0]}</div>`}</div></a>
-            <${RowCall} phone=${p.phones[0]} name=${p.name} /></div>`)}
+            <${RowCall} phone=${p.phones[0]} name=${p.name} personId=${p.id} /></div>`)}
           ${people.length === 0 && html`<p class="muted small">${tr('Keine Kontakte.')}</p>`}
         </section>
         <${AktivitaetenPanel} mitDeal neu=${{ org_id: o.id }}

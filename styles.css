@@ -989,6 +989,14 @@ a.sub-link:hover { color: var(--accent); }
 .akt-row.done { color: var(--muted); padding-left: 2px; }
 .akt-row.done .akt-title { text-decoration: line-through; }
 .akt-row.done .akt-bezug { margin-left: 24px; }
+/* Anruf-Ergebnis (v84) */
+.akt-title-btn { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.akt-title-btn:hover { color: var(--text); }
+.akt-erg { flex: none; padding: 1px 7px; border-radius: 999px; font-size: 11.5px; font-weight: 600; text-decoration: none; }
+.akt-erg.erg-erreicht { background: color-mix(in srgb, var(--ok) 20%, transparent); color: var(--text); }
+.akt-erg.erg-nicht_erreicht { background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--text); }
+.akt-erg.erg-mailbox { background: var(--surface-2); color: var(--text); }
+.akt-ergebnis { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .akt-done { margin-top: 8px; }
 .akt-form { display: flex; flex-direction: column; gap: 10px; padding: 12px; margin-bottom: 8px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface-2); }
 .akt-form .seg-btn .ico { width: 14px; height: 14px; }
@@ -1144,6 +1152,7 @@ details.more[open] summary { margin-bottom: 12px; }
 .ask h2 { margin: 0 0 6px; font-size: 17px; text-wrap: balance; }
 .ask p { margin: 0 0 12px; color: var(--muted); font-size: 14px; text-wrap: pretty; }
 .ask-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.ask-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
 .dupe-hits { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .dupe-hits li {
   display: flex; align-items: center; gap: 10px; padding: 8px 10px;
@@ -1364,6 +1373,24 @@ details.more[open] summary { margin-bottom: 12px; }
 /* Projekte archivieren (35_projekt_archiv.sql, v68) */
 .projekt-zeile { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 0; }
 .projekt-aktionen { display: inline-flex; align-items: center; gap: 10px; }
+/* Mailvorlagen (v84) */
+.vorlagen-pick {
+  display: flex; flex-direction: column; gap: 6px; padding: 10px;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--surface);
+}
+.vorlage-zeile {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; padding: 8px 10px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--bg); color: var(--text);
+  font: inherit; text-align: left; cursor: pointer;
+}
+.vorlage-zeile:hover { border-color: var(--border-strong); background: var(--hover); }
+.vorlage-zeile b { font-weight: 600; }
+.vorlage-zeile .small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vorlage-neu { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.vorlage-neu input { flex: 1 1 220px; min-width: 0; }
+.vorlage-neu p { flex-basis: 100%; margin: 0; }
+.vorlage-form { display: flex; flex-direction: column; gap: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; }
+.field .vorlage-zeile + .vorlage-zeile { margin-top: 6px; }
 .pfarben { display: inline-flex; align-items: center; gap: 6px; }
 .pfarben input {
   -webkit-appearance: none; appearance: none; width: 22px; height: 22px; padding: 0; border: 0;
