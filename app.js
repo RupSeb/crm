@@ -357,6 +357,11 @@ const ICONS = {
   archiv: '<rect x="3.5" y="4.5" width="17" height="4" rx="1"/><path d="M5 8.5v10a1.5 1.5 0 001.5 1.5h11a1.5 1.5 0 001.5-1.5v-10M10 12.5h4"/>',
   send: '<path d="M21 3L10.5 13.5"/><path d="M21 3l-6.5 18-4-7.5-7.5-4z"/>',
   sales: '<path d="M4 20h16"/><path d="M5 15.5l4.5-4.5 3.5 3.5 6-6.5"/><path d="M15 8h4v4"/>',
+  // Deal-Fenster (v89)
+  tag: '<path d="M3.5 12.5V4.5a1 1 0 011-1h8l8 8-9 9z"/><circle cx="8" cy="8" r="1.3"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  euro: '<path d="M17.5 6.5A7 7 0 007 12a7 7 0 0010.5 5.5M4.5 10.5h9M4.5 13.5h9"/>',
+  note: '<path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
 };
 function Icon({ n }) {
   return html`<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
@@ -1455,7 +1460,8 @@ function Main({ session }) {
 // Offene Fenster übereinander (z. B. ein Deal über dem Archiv): Escape schließt nur das oberste.
 const sheetStack = [];
 // „seite“ (v88): am Computer als Seitenfenster von rechts, das Board bleibt abgedunkelt dahinter sichtbar. Am Handy wie immer ganz.
-function Sheet({ title, onClose, action, seite, children }) {
+// „kopf“ (v89) ersetzt die Überschrift im Kopf, etwa durch den Pipeline-Chip im Deal.
+function Sheet({ title, onClose, action, seite, kopf, children }) {
   // Escape soll immer das aktuelle onClose nehmen, nicht das vom ersten Anzeigen
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -1476,8 +1482,8 @@ function Sheet({ title, onClose, action, seite, children }) {
   return html`<div class=${'overlay' + (seite ? ' seite' : '')}>
     <div class=${'sheet' + (seite ? ' seite' : '')} role="dialog" aria-modal="true" aria-label=${title}>
       <div class="sheet-head">
-        <button class="icon-btn" onClick=${onClose} aria-label=${tr('Schließen')}><${Icon} n="back" /></button>
-        <h2>${title}</h2>
+        <button class="icon-btn sheet-zurueck" onClick=${onClose} aria-label=${tr('Schließen')}><${Icon} n="back" /></button>
+        ${kopf || html`<h2>${title}</h2>`}
         ${action && html`<div class="head-action">${action}</div>`}
       </div>
       <div class="sheet-body">${children}</div>
@@ -2351,6 +2357,40 @@ function NotFound({ what, href }) {
 }
 
 // Auswahlliste mit Häkchen (z. B. mehrere Zuständige). Bleibt offen, bis man daneben klickt oder Escape drückt.
+// Kleine Klappliste an einem Knopf (v89, Deal-Fenster): schließt bei Klick daneben und mit Escape, ohne dabei
+// das Fenster dahinter zu schließen. children darf eine Funktion sein, sie bekommt „zu“ zum Schließen nach der Wahl.
+// onZu läuft beim Schließen, etwa um einen angefangenen Wert zu sichern.
+function Klapp({ label, cls = '', titel, rechts, style, onZu, children }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  const zuRef = useRef(onZu);
+  zuRef.current = onZu;
+  const zu = () => { setOpen(false); zuRef.current?.(); };
+  useEffect(() => {
+    if (!open) return undefined;
+    const off = (e) => { if (!ref.current?.contains(e.target)) zu(); };
+    document.addEventListener('mousedown', off);
+    return () => document.removeEventListener('mousedown', off);
+  }, [open]);
+  // Am schmalen Bildschirm nicht über den Rand hinaus: notfalls zur Seite schieben
+  const boxRef = useRef(null);
+  useLayoutEffect(() => {
+    const b = boxRef.current;
+    if (!open || !b) return;
+    b.style.transform = '';
+    const r = b.getBoundingClientRect();
+    if (r.right > innerWidth - 8) b.style.transform = `translateX(${-Math.min(r.right - innerWidth + 8, r.left - 8)}px)`;
+    else if (r.left < 8) b.style.transform = `translateX(${8 - r.left}px)`;
+  }, [open]);
+  return html`<div class=${'klapp' + (rechts ? ' rechts' : '') + (open ? ' offen' : '')} ref=${ref} style=${style}
+    onKeyDown=${(e) => { if (e.key === 'Escape' && open) { e.stopPropagation(); zu(); ref.current?.querySelector('button')?.focus(); } }}>
+    <button type="button" class=${cls} aria-haspopup="true" aria-expanded=${open} title=${titel}
+      aria-label=${cls.includes('icon-btn') ? titel : undefined}
+      onClick=${() => (open ? zu() : setOpen(true))}>${label}</button>
+    ${open && html`<div class="klapp-box" ref=${boxRef}>${typeof children === 'function' ? children(zu) : children}</div>`}
+  </div>`;
+}
+
 function MultiPick({ options, value, onToggle, empty }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
@@ -2374,7 +2414,8 @@ function MultiPick({ options, value, onToggle, empty }) {
   </div>`;
 }
 
-function Combobox({ items, value, onChange, label, sub, placeholder, onCreate, href }) {
+// still (v89): „Ändern“ als Stift statt als Wort, für die ruhige Liste im Deal
+function Combobox({ items, value, onChange, label, sub, placeholder, onCreate, href, still }) {
   const selected = value != null ? items.find((i) => i.id === value) : null;
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
@@ -2392,7 +2433,8 @@ function Combobox({ items, value, onChange, label, sub, placeholder, onCreate, h
       ${href ? html`<a href=${href(selected)}>${label(selected)}</a>` : html`<span>${label(selected)}</span>`}
       ${s && html`<span class="muted ell">· ${s}</span>`}
       <span class="spacer"></span>
-      <button type="button" class="btn ghost xs" onClick=${() => { setQ(''); setEditing(true); setOpen(true); }}>${tr('Ändern')}</button>
+      ${still ? html`<button type="button" class="icon-btn" aria-label=${tr('Ändern')} title=${tr('Ändern')} onClick=${() => { setQ(''); setEditing(true); setOpen(true); }}><${Icon} n="edit" /></button>`
+    : html`<button type="button" class="btn ghost xs" onClick=${() => { setQ(''); setEditing(true); setOpen(true); }}>${tr('Ändern')}</button>`}
       <button type="button" class="icon-btn" aria-label=${tr('Entfernen')} onClick=${() => onChange(null)}><${Icon} n="close" /></button>
     </div>`;
   }
@@ -3852,6 +3894,19 @@ function historyText(e, idx) {
   }
 }
 
+// Deal-Fenster (v89, Entwurf „6 Deal innen“): oben Pipeline und Spalte als Chip, groß der Titel, darunter Dringlichkeit
+// und Wert als Chips, dann eine ruhige Liste der Eigenschaften und Reiter für Zeitleiste, Notizen, Aktivitäten, Mails
+// und Dateien. An einem bestehenden Deal gilt jede Änderung sofort, wie in Linear und Attio, mit „Rückgängig“ unten.
+// Ein neuer Deal sammelt die Angaben und entsteht erst mit „Anlegen“, nach der Dublettenprüfung.
+// Verlaufseinträge, die in der Zeitleiste schon als Notiz oder erledigte Aktivität stehen
+const VERLAUF_DOPPELT = new Set(['notiz', 'erwaehnung', 'aktivitaet_erledigt']);
+// Verlauf als Satz mit Person vorne. Auf Deutsch heißt es bei mir „Du hast“, nicht „Du hat“.
+function verlaufSatz(actor, text, idx, me) {
+  if (!actor) return html`<b>${tr('System')}</b> ${text}`;
+  if (actor.toLowerCase() === me) return html`<b>${tr('Du')}</b> ${locale() === 'de-DE' ? text.replace(/^hat /, 'hast ') : text}`;
+  return html`<b>${idx.userName.get(actor.toLowerCase()) || actor}</b> ${text}`;
+}
+
 function CardSheet({ id, query }) {
   const { idx, projects, stages, persons, organizations, cards, actions, isGuest, users, me, project_shares, aktivitaeten } = useApp();
   const kannSenden = useKannSenden();
@@ -3864,12 +3919,10 @@ function CardSheet({ id, query }) {
   const mailPeople = (!card || isGuest ? [] : card.person_id ? [idx.person.get(card.person_id)]
     : card.org_id ? persons.filter((p) => p.org_id === card.org_id) : []).filter(notMe).map((p) => p.id);
   const firstStage = (pid) => stages.filter((s) => s.project_id === pid).sort(bySort)[0]?.id ?? null;
+  // Bei einem bestehenden Deal steht hier nur der Titel beim Tippen, alles andere kommt direkt aus dem Deal.
+  // Bei einem neuen Deal sammelt form alle Angaben bis „Anlegen“.
   const [form, setForm] = useState(() => {
-    if (card) {
-      const { title, project_id, stage_id, person_id, org_id, priority } = card;
-      return { title, project_id, stage_id, person_id, org_id, priority: priority ?? null,
-        assignees: assigneesOf(card), labels: card.labels || [] };
-    }
+    if (card) return { title: card.title };
     const aktiv = (id) => projects.find((p) => p.id === Number(id))?.id;
     const pid = aktiv(query.get('projekt')) || aktiv(ls.get('crm-project')) || projects[0]?.id;
     const person = idx.person.get(Number(query.get('kontakt')));
@@ -3886,16 +3939,23 @@ function CardSheet({ id, query }) {
     };
   });
   const [busy, setBusy] = useState(false);
-  // Sales (32_verkauf.sql): Wert und Verlustgrund als Text im Feld, gespeichert beim Verlassen des Felds.
-  // Der Status speichert sofort, bei einer neuen Aufgabe erst mit „Anlegen“.
+  // Sales (32_verkauf.sql): Wert und Verlustgrund als Text im Feld, gespeichert beim Verlassen des Felds
+  // oder beim Zuklappen. Der Status speichert sofort, bei einem neuen Deal erst mit „Anlegen“.
   const vk = card ? idx.verkaufOf.get(card.id) : null;
   const [wertIn, setWertIn] = useState(() => wertText(vk?.wert));
   const [grundIn, setGrundIn] = useState(() => vk?.verlustgrund || '');
   const [neuStatus, setNeuStatus] = useState(null);
+  const vkGesichert = useRef('');
+  const [reiter, setReiter] = useState('alles');
+  // Erhöhen öffnet im Reiter „Aktivitäten“ das Formular für eine neue
+  const [aktNeu, setAktNeu] = useState(0);
+  const [mehr, setMehr] = useState(30);
   const titleRef = useRef(null);
-  // Angefangene Notiz im NotesPanel, damit „Speichern“ oben sie mitnimmt
+  // Angefangene Notiz, damit Schließen nachfragt statt sie zu verlieren
   const noteRef = useRef(null);
   const cf = useCardFiles(card);
+  const notizen = useNotes(card ? { card_id: card.id } : null);
+  const mailDaten = useMails(card && !isGuest ? mailPeople : null);
   // Dateien ins Fenster ziehen: Hinweis zeigen, beim Ablegen hochladen. Daneben Abgelegtes öffnet der Browser nicht.
   const [dropping, setDropping] = useState(false);
   const dragDepth = useRef(0);
@@ -3925,12 +3985,28 @@ function CardSheet({ id, query }) {
   useEffect(() => { if (isNew) titleRef.current?.focus(); }, []);
   // Öffnen zählt als gesehen, damit „Neu“ verschwindet
   useEffect(() => { if (card) actions.markSeen(card.id); }, [card?.id]);
-  // Ungespeichertes schützen (v83): Browser-Zurück und Links fragen nach, Strg+S speichert ohne zu schließen.
+  // Von außen geändert (anderes Gerät, Claude, Rückgängig): übernehmen, solange hier niemand im Feld tippt
+  useEffect(() => {
+    if (card && document.activeElement !== titleRef.current) setForm((f) => ({ ...f, title: card.title }));
+  }, [card?.title]);
+  useEffect(() => {
+    if (!card) return;
+    setWertIn(wertText(vk?.wert));
+    setGrundIn(vk?.verlustgrund || '');
+  }, [vk?.wert, vk?.verlustgrund]);
+  // Der Titel wächst mit dem Text
+  useLayoutEffect(() => {
+    const el = titleRef.current;
+    if (el) { el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px'; }
+  }, [form.title, reiter]);
+  // Angefangenes schützen: Browser-Zurück und Links fragen bei einer angefangenen Notiz oder einem
+  // noch nicht angelegten Deal nach. Strg+S sichert, was gerade im Feld steht.
   // Die Funktionen kommen über leaveRef, damit die Listener immer den aktuellen Stand sehen.
   const leaveRef = useRef(null);
   useEffect(() => {
     const guard = () => {
       const l = leaveRef.current;
+      l?.flush();
       if (!l || !l.unsaved()) return false;
       l.frage().then((ok) => { if (ok) { routeGuard = null; window.history.back(); } });
       return true;
@@ -3957,9 +4033,19 @@ function CardSheet({ id, query }) {
   }
 
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
-  const fields = ['title', 'project_id', 'stage_id', 'person_id', 'org_id', 'priority', 'assignees', 'labels'];
+  // Der aktuelle Stand: beim bestehenden Deal aus dem Deal selbst, beim neuen aus dem Formular
+  const cur = card ? {
+    title: form.title, project_id: card.project_id, stage_id: card.stage_id, person_id: card.person_id ?? null,
+    org_id: card.org_id ?? null, priority: card.priority ?? null, assignees: assigneesOf(card), labels: card.labels || [],
+  } : form;
+  // Bestehender Deal: sofort speichern, mit Meldung und „Rückgängig“. Neuer Deal: nur im Formular merken.
+  function aendern(fields, meldung) {
+    if (!card) { setForm((f) => ({ ...f, ...fields })); return; }
+    const vorher = Object.fromEntries(Object.keys(fields).map((k) => [k, card[k] ?? null]));
+    actions.patch('cards', card.id, fields);
+    if (meldung) actions.notify(meldung, () => actions.patch('cards', card.id, vorher));
+  }
   const fromMeeting = card?.meeting_id ? idx.meeting.get(card.meeting_id) : null;
-  const cardDirty = !card || fields.some((k) => !sameValue(form[k], k === 'assignees' ? assigneesOf(card) : k === 'labels' ? card.labels || [] : card[k]));
   const wertNeu = parseWert(wertIn);
   const wertFalsch = Number.isNaN(wertNeu);
   const grundNeu = grundIn.trim() || null;
@@ -3967,33 +4053,36 @@ function CardSheet({ id, query }) {
   const vkDirty = !isGuest && !wertFalsch && (card
     ? (wertNeu !== (vk?.wert != null ? Number(vk.wert) : null) || (vk?.status === 'verloren' && grundNeu !== (vk.verlustgrund || null)))
     : !!vkStatus);
-  const dirty = cardDirty || vkDirty;
   // Schon beim Tippen ähnliche Deals zeigen (v83), ab 4 Zeichen. Ein Klick öffnet den vorhandenen Deal.
   const aehnliche = isNew && form.title.trim().length >= 4
     ? similarDeals({ title: form.title, person_id: form.person_id }, cards, (c) => idx.stage.get(c.stage_id)?.is_done, 3) : [];
-  // Wert und Grund sichern, Status nur, wenn es die Zeile noch nicht gibt (dann „In Bearbeitung“)
+  // Wert und Grund sichern, Status nur, wenn es die Zeile noch nicht gibt (dann „In Bearbeitung“).
+  // Verlassen des Felds und Zuklappen kommen oft kurz nacheinander, dasselbe wird nur einmal gesendet.
   async function saveVk(cardId) {
     if (!vkDirty) return;
     const st = card ? vk?.status || 'offen' : vkStatus;
-    await actions.saveVerkauf(cardId, { wert: wertNeu, status: st, ...(st === 'verloren' ? { verlustgrund: grundNeu } : {}) });
+    const row = { wert: wertNeu, status: st, ...(st === 'verloren' ? { verlustgrund: grundNeu } : {}) };
+    const sig = JSON.stringify([cardId, row]);
+    if (vkGesichert.current === sig) return;
+    vkGesichert.current = sig;
+    try { await actions.saveVerkauf(cardId, row); } catch (e) { vkGesichert.current = ''; throw e; }
   }
-  // Labels werden wie Zuständig sofort gespeichert
-  function setLabels(labels) {
-    set('labels', labels);
-    if (card) actions.patch('cards', card.id, { labels });
-  }
-  const projStages = stages.filter((s) => s.project_id === form.project_id).sort(bySort);
+  const setLabels = (labels) => aendern({ labels });
+  const projStages = stages.filter((s) => s.project_id === cur.project_id).sort(bySort);
 
   function changeProject(pid) {
-    const same = stages.find((s) => s.project_id === pid && s.name === idx.stage.get(form.stage_id)?.name);
-    setForm((f) => ({ ...f, project_id: pid, stage_id: same?.id ?? firstStage(pid) }));
+    if (pid === cur.project_id) return;
+    const same = stages.find((s) => s.project_id === pid && s.name === idx.stage.get(cur.stage_id)?.name);
+    aendern({ project_id: pid, stage_id: same?.id ?? firstStage(pid) },
+      tr('In die Pipeline „{0}“ verschoben.', { 0: idx.project.get(pid)?.name || '' }));
   }
   function pickStage(sid) {
-    set('stage_id', sid);
-    // Spalte wechseln speichert sofort, solange das Projekt gleich bleibt.
-    if (card && form.project_id === card.project_id) {
-      actions.patch('cards', card.id, { stage_id: sid });
-    }
+    if (sid === cur.stage_id) return;
+    aendern({ stage_id: sid }, tr('Nach „{name}“ verschoben.', { name: stageLabel(idx.stage.get(sid)?.name || '') }));
+  }
+  function setPrio(k) {
+    if (k === cur.priority) return;
+    aendern({ priority: k }, k ? tr('Dringlichkeit auf „{0}“ gesetzt.', { 0: PRIO[k].label }) : tr('Dringlichkeit entfernt.'));
   }
   // Sales-Status: sofort gespeichert, ein angefangener Wert gleich mit. Gewonnen oder verloren schiebt den Deal
   // wie in Pipedrive aus der laufenden Arbeit nach „Erledigt“, mit „Rückgängig“.
@@ -4009,13 +4098,9 @@ function CardSheet({ id, query }) {
     const prevStage = card.stage_id;
     const undo = async () => {
       if (before) await actions.saveVerkauf(card.id, before); else await actions.removeVerkauf(card.id);
-      if (prevStage !== doneStage?.id) {
-        await actions.patch('cards', card.id, { stage_id: prevStage });
-        setForm((f) => ({ ...f, stage_id: prevStage }));
-      }
+      if (prevStage !== doneStage?.id) await actions.patch('cards', card.id, { stage_id: prevStage });
     };
-    if (doneStage && prevStage !== doneStage.id && form.project_id === card.project_id) {
-      set('stage_id', doneStage.id);
+    if (doneStage && prevStage !== doneStage.id) {
       await actions.patch('cards', card.id, { stage_id: doneStage.id });
       actions.notify(tr('Als {0} markiert und nach „{name}“ verschoben.', { 0: VK[st].toLowerCase(), name: stageLabel(doneStage.name) }), undo);
     } else actions.notify(tr('Als {0} markiert.', { 0: VK[st].toLowerCase() }), undo);
@@ -4029,82 +4114,96 @@ function CardSheet({ id, query }) {
     if (!confirm(tr('Diesen Deal aus Sales nehmen? Wert und Status werden gelöscht, der Deal bleibt.'))) return;
     try {
       await actions.removeVerkauf(card.id);
+      vkGesichert.current = '';
       setWertIn('');
       setGrundIn('');
     } catch { /* Meldung kommt über fail */ }
   }
   // „Warte auf Antwort“: nach „Feedback …“ schieben und die Wiedervorlage setzen, beides sofort gespeichert
   const waitStage = projStages.find((s) => stageKind(s) === 'waiting');
-  const toWait = waitStage && form.stage_id !== waitStage.id;
+  const toWait = waitStage && cur.stage_id !== waitStage.id;
   // „Wieder vorlegen in …“: seit 08.11.2026 eine Aktivität „Wiedervorlage“ am Deal. Erst die Aktivität,
   // dann die Spalte, sonst legt die Datenbank beim Verschieben nach „Feedback“ noch eine in 7 Tagen an.
   async function followUp(days) {
     if (!card) return;
-    const stageId = toWait ? waitStage.id : form.stage_id;
+    const stageId = toWait ? waitStage.id : cur.stage_id;
     const due = await actions.wiederVorlegen(card, days);
-    if (stageId !== card.stage_id && form.project_id === card.project_id) {
-      setForm((f) => ({ ...f, stage_id: stageId }));
-      await actions.patch('cards', card.id, { stage_id: stageId });
-    }
+    if (stageId !== card.stage_id) await actions.patch('cards', card.id, { stage_id: stageId });
     actions.notify(tr('Wiedervorlage {0} angelegt.', { 0: dueInfo(due)?.label || '' }));
   }
   function pickPerson(pid) {
     const p = idx.person.get(pid);
-    setForm((f) => ({ ...f, person_id: pid, org_id: f.org_id || p?.org_id || null }));
+    aendern({ person_id: pid, ...(pid && !cur.org_id && p?.org_id ? { org_id: p.org_id } : {}) },
+      pid ? tr('Kontakt geändert.') : tr('Kontakt entfernt.'));
   }
-  // Deal, Wert und angefangene Notiz sichern. Ein neuer Deal geht vorher durch die Dublettenprüfung (v83).
-  // Ergebnis: der gespeicherte Deal oder null, wenn nichts gespeichert wurde.
+  const pickOrg = (oid) => aendern({ org_id: oid }, oid ? tr('Firma geändert.') : tr('Firma entfernt.'));
+  // Titel: gespeichert beim Verlassen des Felds oder mit Enter. Leer geht nicht, dann bleibt der alte.
+  function saveTitle() {
+    if (!card || isGuest) return;
+    const t = form.title.trim();
+    if (!t || t === card.title) { if (form.title !== card.title) set('title', card.title); return; }
+    set('title', t);
+    aendern({ title: t }, tr('Titel geändert.'));
+  }
+  // Was noch im Feld steht, sichern (beim Schließen und vor dem Wechsel auf eine andere Seite)
+  function flush() {
+    if (!card) return;
+    saveTitle();
+    if (vkDirty) saveVk(card.id).catch(() => {});
+  }
+  // Neuer Deal: anlegen mit Wert, vorher die Dublettenprüfung (v83). Ergebnis: der Deal oder null.
   async function persist() {
     const title = form.title.trim();
     if (!title || busy) return null;
-    if (!card && (await actions.dealPruefen({ title, person_id: form.person_id })) !== 'create') return null;
+    if ((await actions.dealPruefen({ title, person_id: form.person_id })) !== 'create') return null;
     setBusy(true);
     try {
-      const saved = cardDirty ? await actions.save('cards', { ...(card ? { id: card.id } : {}), ...form, title }) : card;
+      const saved = await actions.save('cards', { ...form, title });
       await saveVk(saved.id);
-      if (noteRef.current?.pending() && !(await noteRef.current.save())) return null;
       return saved;
     } catch { return null; /* Meldung kommt über fail */ } finally { setBusy(false); }
   }
-  // Ein neuer Deal bekommt nach dem Anlegen seine eigene Adresse
-  const zumNeuen = (saved) => {
-    routeGuard = null;
-    go(`#/karte/${saved.id}`, true);
-  };
-  // „Speichern“ unten, Enter im Titel und Strg+S: sichern, das Fenster bleibt offen
-  async function submit(e) {
+  // Ein neuer Deal bekommt nach dem Anlegen seine eigene Adresse und öffnet sich dort mit allen Reitern
+  async function anlegen(e) {
     e?.preventDefault();
     const saved = await persist();
-    if (saved && !card) zumNeuen(saved);
-    else if (saved && !e) actions.notify(tr('Gespeichert.'));
+    if (saved) { routeGuard = null; go(`#/karte/${saved.id}`, true); }
   }
-  // „Speichern“ oben rechts: alles sichern, dann schließen. Geht etwas schief, bleibt das Fenster offen.
-  async function saveAll() {
-    if (await persist()) close();
+  async function speichern() {
+    if (isNew) { anlegen(); return; }
+    document.activeElement?.blur?.();
+    flush();
+    if (noteRef.current?.pending() && !(await noteRef.current.save())) return;
+    actions.notify(tr('Alles gespeichert.'));
   }
-  const unsaved = () => (card ? dirty : !!form.title.trim()) || !!noteRef.current?.pending();
-  // Rückfrage bei Ungespeichertem (v83, statt confirm). true heißt: weitergehen, weil gespeichert oder verworfen.
+  const unsaved = () => (isNew ? !!form.title.trim() : !!noteRef.current?.pending());
+  // Rückfrage bei Angefangenem (v83, statt confirm). true heißt: weitergehen, weil gespeichert oder verworfen.
   async function frage() {
     const v = await actions.ask({
-      title: card ? tr('Änderungen speichern?') : tr('Deal anlegen?'),
-      text: card ? tr('An „{title}“ ist noch etwas nicht gespeichert.', { title: card.title }) : tr('Der neue Deal ist noch nicht angelegt.'),
+      title: isNew ? tr('Deal anlegen?') : tr('Notiz speichern?'),
+      text: isNew ? tr('Der neue Deal ist noch nicht angelegt.') : tr('Deine Notiz an „{title}“ ist noch nicht gespeichert.', { title: card.title }),
       buttons: [
         { label: tr('Weiter bearbeiten'), value: 'cancel', kind: 'ghost' },
         { label: tr('Verwerfen'), value: 'discard', kind: 'danger' },
-        { label: card ? tr('Speichern') : tr('Anlegen'), value: 'save', kind: 'primary' },
+        { label: isNew ? tr('Anlegen') : tr('Notiz speichern'), value: 'save', kind: 'primary' },
       ],
     });
     if (v === 'discard') return true;
-    if (v === 'save') return !!(await persist());
+    if (v === 'save') return isNew ? !!(await persist()) : !!(await noteRef.current?.save());
     return false;
   }
-  leaveRef.current = { unsaved, frage, speichern: () => submit() };
-  // Zurück-Pfeil und Escape: Ungespeichertes nur nach Rückfrage
+  leaveRef.current = { unsaved, frage, speichern, flush };
+  // Schließen, Zurück-Pfeil und Escape: Felder sichern, Angefangenes nur nach Rückfrage verwerfen
   async function leave() {
+    flush();
     if (!unsaved() || (await frage())) close();
   }
   async function archive() {
-    try { await actions.save('cards', { id: card.id, archived: !card.archived }); } catch { /* fail */ }
+    const an = !card.archived;
+    try {
+      await actions.save('cards', { id: card.id, archived: an });
+      actions.notify(an ? tr('Archiviert.') : tr('Wiederhergestellt.'), () => actions.save('cards', { id: card.id, archived: !an }).catch(() => {}));
+    } catch { /* fail */ }
   }
   // Deal-Link (v83): öffnet den Deal direkt, in der App auch aus Notizen und Mails heraus
   async function kopiereLink() {
@@ -4115,8 +4214,8 @@ function CardSheet({ id, query }) {
     } catch { actions.notify(url); }
   }
   // Löschen gibt es seit v79 nicht mehr (wie im beQ-CRM): Ein Deal kommt ins Archiv und lässt sich von dort zurückholen.
-  // Teilen mit Gästen (z. B. Geschäftspartner): sie sehen nur diese Karte
-  // Teilen und in andere Projekte schieben darf nur, wem das Projekt des Deals gehört
+  // Teilen mit Gästen (z. B. Geschäftspartner): sie sehen nur diese Karte.
+  // Teilen und in andere Pipelines schieben darf nur, wem die Pipeline des Deals gehört.
   const ownProject = !card || idx.ownsProject(card.project_id);
   const guests = users.filter((u) => u.email !== me);
   const shares = card ? idx.sharesOf.get(card.id) || [] : [];
@@ -4131,9 +4230,8 @@ function CardSheet({ id, query }) {
   // Zuständig: mehrere möglich, jedes Häkchen wird sofort gespeichert.
   // Sieht eine neu eingetragene Person die Karte noch nicht, wird sie nur nach Rückfrage geteilt.
   async function toggleAssignee(email) {
-    const list = form.assignees.includes(email) ? form.assignees.filter((x) => x !== email) : [...form.assignees, email];
-    set('assignees', list);
-    if (!card) return;
+    const list = cur.assignees.includes(email) ? cur.assignees.filter((x) => x !== email) : [...cur.assignees, email];
+    if (!card) { set('assignees', list); return; }
     await actions.patch('cards', card.id, { assignees: list });
     if (!list.includes(email)) return;
     const u = users.find((x) => x.email === email);
@@ -4150,102 +4248,74 @@ function CardSheet({ id, query }) {
     .map((u) => ({ value: u.email, label: u.email === me ? `${u.name} (ich)` : u.name, short: u.email === me ? tr('Ich') : u.name }));
   const history = card ? idx.historyOf.get(card.id) || [] : [];
   const guestProjects = new Set(project_shares.filter((x) => x.email.toLowerCase() === me).map((x) => x.project_id));
-  const person = idx.person.get(form.person_id);
-  const org = idx.org.get(form.org_id);
+  const person = idx.person.get(cur.person_id);
+  const org = idx.org.get(cur.org_id);
   const answer = card && !isGuest ? idx.answerOf.get(card.id) : null;
+  const proj = idx.project.get(cur.project_id);
+  const stage = idx.stage.get(cur.stage_id);
+  // In welche Pipelines darf der Deal? Gäste nur beim Anlegen in ganz geteilte, sonst nur, wem die Pipeline gehört.
+  const pipelines = (isGuest && !isNew) || !ownProject ? [] : projects.filter((p) => !isGuest || guestProjects.has(p.id));
+  const akts = card ? aktivitaeten.filter((a) => a.card_id === card.id) : [];
+  const offen = akts.filter((a) => !a.erledigt_at).sort(byAkt);
+  const zeigeMails = !!card && !isGuest && mailPeople.length > 0;
+  const zuReiter = (k) => { setReiter(k); setAktNeu(0); };
+  const neueAkt = () => { setReiter('akt'); setAktNeu((n) => n + 1); };
 
-  const saveTop = html`<button type="button" class="btn primary sm" disabled=${busy || !form.title.trim()} onClick=${saveAll}
-    title=${tr('Deal und angefangene Notiz speichern und schließen')}>${tr('Speichern')}</button>`;
-  // Anheften (v81): nur für mich, ändert nichts am Deal. Am Handy nur die Nadel, der Text bleibt für Screenreader.
+  // ---- Kopf: Pipeline und Spalte als Chip, rechts die Knöpfe ----
+  const ort = html`<${Klapp} cls="chip ort-chip" style=${pcs(proj)} titel=${tr('Pipeline und Spalte ändern')}
+    label=${html`<span class="ort-punkt"></span><span class="ell">${proj?.name || tr('Pipeline')}</span><span class="leise">/</span><span class="ell ort-spalte">${stage ? stageLabel(stage.name) : tr('Spalte')}</span><${Icon} n="down" />`}>
+    ${(zu) => html`
+      <div class="klapp-h">${tr('Spalte')}</div>
+      ${projStages.map((s) => html`<button type="button" key=${s.id} class=${'klapp-i' + (s.id === cur.stage_id ? ' on' : '')}
+        onClick=${() => { zu(); pickStage(s.id); }}><span class="ell">${stageLabel(s.name)}</span>${s.id === cur.stage_id && html`<${Icon} n="check" />`}</button>`)}
+      ${pipelines.length > 1 && html`<div class="klapp-h">${tr('Pipeline')}</div>
+        ${pipelines.map((p) => html`<button type="button" key=${'p' + p.id} class=${'klapp-i' + (p.id === cur.project_id ? ' on' : '')} style=${pcs(p)}
+          onClick=${() => { zu(); changeProject(p.id); }}><span class="ort-punkt"></span><span class="ell">${p.name}${p.archiviert ? tr(' (archiviert)') : ''}</span>${p.id === cur.project_id && html`<${Icon} n="check" />`}</button>`)}`}`}
+  <//>`;
   const pinned = card && idx.pinned.has(card.id);
-  const pinBtn = card && !isNew && !isGuest && html`<button type="button" class=${'btn sm ghost pin-btn' + (pinned ? ' on' : '')}
-    aria-pressed=${pinned} onClick=${() => (pinned ? actions.loesen(card.id) : actions.anheften(card.id))}
+  // Anheften (v81): nur für mich, ändert nichts am Deal
+  const pinBtn = card && !isGuest && html`<button type="button" class=${'icon-btn pin-btn' + (pinned ? ' on' : '')}
+    aria-pressed=${pinned} aria-label=${pinned ? tr('Angeheftet') : tr('Anheften')} onClick=${() => (pinned ? actions.loesen(card.id) : actions.anheften(card.id))}
     title=${pinned ? tr('Lösen, dann verschwindet der Deal aus der Leiste oben auf dem Board') : tr('Anheften, dann steht der Deal oben auf dem Board. Das siehst nur du.')}>
-    <${Icon} n="nadel" /><span class="pin-btn-text">${pinned ? tr('Angeheftet') : tr('Anheften')}</span></button>`;
-  const headActions = html`${pinBtn}${card && !isNew && html`<${ClaudeButton} prompt=${claudeAsk.deal(card)} cls="btn sm ghost" label=${tr('Claude')} />`}${saveTop}`;
-  return html`<${Sheet} title=${isNew ? tr('Neuer Deal') : tr('Deal')} onClose=${leave} action=${headActions} seite>
-    <div class="drop-zone" ...${dropProps}>
-    ${dropping && html`<div class="drop-hint"><${Icon} n="clip" />${tr('Dateien hier ablegen, sie hängen dann an „')}${card.title}“</div>`}
-    <form class="form" id="deal-form" onSubmit=${submit}>
-      ${card?.archived && html`<div class="notice">${tr('Dieser Deal ist archiviert und erscheint nicht auf dem Board. Du findest ihn über die Suche und im Archiv der Pipeline unter „Erledigt“. „Wiederherstellen“ unten holt ihn zurück.')}</div>`}
-      ${answer && html`<div class="notice answer-notice">
-        <strong>${tr('Antwort da:')}</strong> ${tr('{name} hat {wann} geschrieben, „{betreff}“.', { name: answer.from_name || answer.from_email, wann: relDate(answer.sent_at).replace(/^\d/, tr('am $&')), betreff: answer.subject || tr('ohne Betreff') })}
-        ${tr('Der Hinweis verschwindet, sobald du den Deal änderst, eine Notiz schreibst oder antwortest.')}
-        ${kannSenden && html`<div class="notice-actions"><a class="btn sm" href=${`#/mail/neu?antwort=${answer.email_id}`}><${Icon} n="reply" />${tr('Antworten')}</a></div>`}
-      </div>`}
-      ${isGuest && !isNew ? html`<h2 class="ev-sheet-title">${form.title}</h2>` : html`
-      <label class="field"><span>${tr('Titel')}</span>
-        <textarea ref=${titleRef} rows="2" class="title-input" value=${form.title} placeholder=${tr('Was ist zu tun?')}
-          onInput=${(e) => set('title', e.target.value)}
-          onKeyDown=${(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.target.form.requestSubmit(); } }}></textarea></label>
-      ${aehnliche.length > 0 && html`<p class="dupe-hint"><${Icon} n="copy" /><span>${tr('Gibt es schon ähnlich:')} ${aehnliche.map((h, i) => html`${i ? ', ' : ''}<a key=${h.card.id}
-        href=${`#/karte/${h.card.id}`} onClick=${() => { routeGuard = null; }}>${h.card.title}</a>${h.archived ? html` <span class="muted">${tr('(archiviert)')}</span>` : ''}`)}</span></p>`}`}
-      <section class="deal-sec sec-ueberblick">
-        <h3 class="deal-sec-h">${tr('Überblick')}</h3>
-        ${isGuest && !isNew ? html`<p class="meta">${idx.project.get(form.project_id)?.name}</p>` : html`
-        ${card && !ownProject && html`<p class="muted small"><${Icon} n="share" /> ${tr('Geteilt von')} ${idx.userName.get(idx.ownerOf(card.project_id)) || idx.ownerOf(card.project_id)}</p>`}
-        <label class="field"><span>${tr('Pipeline')}</span>
-          <select value=${form.project_id} onChange=${(e) => changeProject(Number(e.target.value))}>
-            ${[...projects, ...(card && !projects.some((p) => p.id === card.project_id) && idx.project.get(card.project_id)
-      ? [idx.project.get(card.project_id)] : [])]
-              .filter((p) => (isGuest ? guestProjects.has(p.id) : ownProject || p.id === card.project_id))
-              .map((p) => html`<option key=${p.id} value=${p.id}>${p.name}${p.archiviert ? tr(' (archiviert)') : ''}</option>`)}
-          </select></label>`}
-        <div class="field"><span>${tr('Spalte')}</span>
-          <div class="seg wrap">${projStages.map((s) => html`<button type="button" key=${s.id}
-            class=${'seg-btn' + (s.id === form.stage_id ? ' on' : '')} onClick=${() => pickStage(s.id)}>${stageLabel(s.name)}</button>`)}</div>
-        </div>
-        <div class="field"><span>${tr('Dringlichkeit')}</span>
-          <div class="seg">${Object.entries(PRIO).map(([k, p]) => html`<button type="button" key=${k}
-            class=${'seg-btn prio-btn prio-' + k + (form.priority === k ? ' on' : '')}
-            onClick=${() => set('priority', form.priority === k ? null : k)}>${p.label}</button>`)}</div>
-        </div>
-        ${users.length > 1 && html`<div class="field"><span>${tr('Zuständig')}</span>
-          <${MultiPick} options=${assigneeOptions} value=${form.assignees} onToggle=${toggleAssignee} empty=${tr('Niemand')} /></div>`}
-        ${isGuest ? html`${(person || org) && html`<div class="field"><span>${tr('Kontakt')}</span>
-          <p class="small">${[person?.name, org?.name].filter(Boolean).join(' · ')}</p>
-          ${person && html`<${ContactActions} phones=${person.phones} emails=${person.emails} personId=${person.id} />`}</div>`}` : html`
-        <div class="field"><span>${tr('Kontakt')}</span>
-          <${Combobox} items=${persons} value=${form.person_id} onChange=${pickPerson} placeholder=${tr('Kontakt suchen oder neu anlegen')}
-            label=${(p) => p.name} sub=${(p) => idx.org.get(p.org_id)?.name} href=${(p) => `#/kontakt/${p.id}`}
-            onCreate=${async (name) => (await actions.save('persons', { name })).id} />
-          ${person && (person.phones?.length > 0 || (kannSenden && card && person.emails?.[0])) && html`<div class="deal-contact-actions">
-            ${(person.phones || []).filter((ph) => telHref(ph)).slice(0, 2).map((ph) => html`<a key=${ph} class="btn sm" href=${telHref(ph)} title=${`${person.name} anrufen`}
-              data-person=${person.id} data-card=${card?.id || ''}>
-              <${Icon} n="phone" />${person.phones.filter((p) => telHref(p)).length > 1 ? ph : tr('Anrufen')}</a>`)}
-            ${kannSenden && card && person.emails?.[0] && html`<a class="btn sm" href=${`#/mail/neu?an=${encodeURIComponent(person.emails[0])}&karte=${card.id}`}><${Icon} n="mail" />${tr('Mail schreiben')}</a>`}
-          </div>`}</div>
-        <div class="field"><span>${tr('Firma')}</span>
-          <${Combobox} items=${organizations} value=${form.org_id} onChange=${(v) => set('org_id', v)} placeholder=${tr('Firma suchen oder neu anlegen')}
-            label=${(o) => o.name} href=${(o) => `#/firma/${o.id}`}
-            onCreate=${async (name) => (await actions.save('organizations', { name })).id} /></div>`}
-        <div class="field"><span>${tr('Labels')}</span><${InlineLabels} value=${form.labels} onChange=${setLabels} /></div>
-        ${card && ownProject && guests.length > 0 && html`<div class="field share-field"><span>${tr('Teilen')}</span>
-          <div class="chips">${guests.map((u) => html`<button type="button" key=${u.email}
-            class=${'chip toggle share' + (shares.some((x) => x.email.toLowerCase() === u.email) ? ' on' : '')}
-            onClick=${() => toggleShare(u)}><${Icon} n="share" />${u.name}</button>`)}</div>
-          <p class="muted small">${sharedNames.length
-      ? tr('{0} sieht diesen Deal und seine Notizen, außer denen mit Schloss. Mails, Meetings und andere Deals nicht.', { 0: sharedNames.join(', ') })
-      : tr('Nur du siehst diesen Deal. Antippen, um ihn zu teilen.')}</p>
-        </div>`}
-        ${fromMeeting && html`<p class="meta">${tr('Aus dem Meeting')} <a href=${`#/meeting/${fromMeeting.id}`}>${fromMeeting.title}</a> ${tr('vom')} ${shortDate(fromMeeting.held_at)}</p>`}
-      </section>
-      ${!isGuest && html`<section class="deal-sec sec-wert">
-        <h3 class="deal-sec-h">${tr('Wert und Status')}</h3>
-        <div class="field-row vk-row">
-        <label class="field vk-wert"><span>${tr('Wert netto')}</span>
-          <div class="money-input">
-            <input inputmode="decimal" value=${wertIn} placeholder="z. B. 25.000" aria-invalid=${wertFalsch ? 'true' : 'false'}
-              onInput=${(e) => setWertIn(e.target.value)} onBlur=${blurVk}
-              onKeyDown=${(e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }} />
-            <span aria-hidden="true">€</span>
-          </div></label>
-        <div class="field grow"><span>${tr('Sales')}</span>
-          <div class="seg wrap">${VK_STATUS.map(([k, l]) => html`<button type="button" key=${k}
-            class=${'seg-btn vk-btn vk-' + k + (vkStatus === k ? ' on' : '')} onClick=${() => pickStatus(k)}>${l}</button>`)}</div>
-        </div>
-      </div>
+    <${Icon} n="nadel" /></button>`;
+  const schliessen = html`<button type="button" class="icon-btn nur-breit" onClick=${leave} aria-label=${tr('Schließen')} title=${tr('Schließen (Esc)')}><${Icon} n="close" /></button>`;
+  const headActions = card ? html`${pinBtn}
+    <button type="button" class="icon-btn nur-breit" onClick=${kopiereLink} aria-label=${tr('Link kopieren')}
+      title=${tr('Link auf diesen Deal kopieren, etwa für eine Mail oder Notiz')}><${Icon} n="link" /></button>
+    <${ClaudeButton} prompt=${claudeAsk.deal(card)} cls="icon-btn" label="" />
+    <${Klapp} cls="icon-btn" rechts titel=${tr('Mehr')} label=${html`<${Icon} n="more" />`}>
+      ${(zu) => html`
+        <button type="button" class="klapp-i" onClick=${() => { zu(); kopiereLink(); }}><${Icon} n="link" />${tr('Link kopieren')}</button>
+        ${!isGuest && html`<button type="button" class="klapp-i" onClick=${() => { zu(); archive(); }}><${Icon} n="archiv" />${card.archived ? tr('Wiederherstellen') : tr('Archivieren')}</button>`}
+        <p class="klapp-meta">${tr('Angelegt')} ${fullDate(card.created_at)}<br />${tr('Zuletzt geändert')} ${relDate(card.updated_at)}</p>`}
+    <//>
+    ${schliessen}`
+    : html`<button type="button" class="btn primary sm" disabled=${busy || !form.title.trim()} onClick=${anlegen}>${tr('Anlegen')}</button>${schliessen}`;
+
+  // ---- Dringlichkeit und Wert als Chips ----
+  const prioChip = html`<${Klapp} cls=${'chip pill' + (cur.priority ? '' : ' leer')} titel=${tr('Dringlichkeit')}
+    label=${html`${cur.priority ? html`<${PrioBalken} prio=${cur.priority} label />${PRIO[cur.priority].label}` : tr('Dringlichkeit')}<${Icon} n="down" />`}>
+    ${(zu) => [...Object.entries(PRIO), [null, { label: tr('Keine') }]].map(([k, p]) => html`<button type="button" key=${k || 'keine'}
+      class=${'klapp-i' + (cur.priority === k ? ' on' : '')} onClick=${() => { zu(); setPrio(k); }}>
+      ${k ? html`<${PrioBalken} prio=${k} label />` : html`<span class="prio-bars"><i></i><i></i><i></i></span>`}<span class="ell">${p.label}</span>${cur.priority === k && html`<${Icon} n="check" />`}</button>`)}
+  <//>`;
+  const vkZeigen = card ? vk : vkStatus ? { wert: wertFalsch ? null : wertNeu, status: vkStatus } : null;
+  const wertChip = !isGuest && html`<${Klapp} cls=${'chip pill' + (vkZeigen ? ' vk-' + vkZeigen.status : ' leer')} titel=${tr('Wert und Status')} onZu=${blurVk}
+    label=${vkZeigen ? html`<span class="vk-punkt"></span>${vkZeigen.wert ? eur(vkZeigen.wert) : tr('ohne Wert')} · ${VK[vkZeigen.status]}<${Icon} n="down" />`
+      : html`<${Icon} n="euro" />${tr('Wert')}<${Icon} n="down" />`}>
+    <div class="wert-box">
+      <label class="field"><span>${tr('Wert netto')}</span>
+        <div class="money-input">
+          <input inputmode="decimal" value=${wertIn} placeholder="z. B. 25.000" aria-invalid=${wertFalsch ? 'true' : 'false'}
+            onInput=${(e) => setWertIn(e.target.value)} onBlur=${blurVk}
+            onKeyDown=${(e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }} />
+          <span aria-hidden="true">€</span>
+        </div></label>
       ${wertFalsch && html`<p class="small vk-fehler">${tr('Bitte eine Zahl eintragen, z. B. 25.000 oder 1,2 Mio.')}</p>`}
+      <div class="field"><span>${tr('Sales')}</span>
+        <div class="seg wrap">${VK_STATUS.map(([k, l]) => html`<button type="button" key=${k}
+          class=${'seg-btn vk-btn vk-' + k + (vkStatus === k ? ' on' : '')} onClick=${() => pickStatus(k)}>${l}</button>`)}</div>
+      </div>
       ${vkStatus === 'verloren' && html`<label class="field"><span>${tr('Grund für verloren')}</span>
         <input value=${grundIn} placeholder=${tr('z. B. Preis, Zeitpunkt, anderer Anbieter')} onInput=${(e) => setGrundIn(e.target.value)} onBlur=${blurVk}
           onKeyDown=${(e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }} /></label>`}
@@ -4254,33 +4324,133 @@ function CardSheet({ id, query }) {
         ${vk.status !== 'offen' && html`<input type="date" class="vk-datum" value=${vk.abgeschlossen_am || ''} aria-label=${tr('Abschlussdatum')}
           onChange=${(e) => actions.saveVerkauf(card.id, { abgeschlossen_am: e.target.value || null }).catch(() => {})} />`}
         <button type="button" class="btn link sm" onClick=${outOfSales}>${tr('Aus Sales nehmen')}</button></p>`}
-      </section>`}
-    </form>
-    ${card && html`<${AktivitaetenPanel} cls="deal-sec sec-akt" list=${aktivitaeten.filter((a) => a.card_id === card.id)} neu=${{ card_id: card.id }}>
-      <div class="field wieder-field"><span>${toWait ? tr('Warte auf Antwort, wieder vorlegen') : tr('Wieder vorlegen')}</span>
-        <div class="seg wrap">${FOLLOW_STEPS.map(([d, l]) => html`<button type="button" key=${d} class="seg-btn" onClick=${() => followUp(d)}>${tr('in')} ${l}</button>`)}</div>
-        <p class="muted small">${toWait ? tr('Schiebt den Deal nach „{name}“ und legt', { name: stageLabel(waitStage.name) }) : tr('Legt')} ${tr('eine Aktivität „Wiedervorlage“ an oder verschiebt die vorhandene. Sie kommt rechtzeitig auf der Übersicht hoch.')}</p>
-      </div>
-    <//>`}
-    ${card && html`<${NotesPanel} filter=${{ card_id: card.id }} pendingRef=${noteRef}
-      defaults=${{ card_id: card.id, person_id: card.person_id, org_id: card.org_id }} />`}
-    ${mailPeople.length > 0 && html`<${EmailsPanel} personIds=${mailPeople} />`}
-    ${card ? html`<${FilesPanel} card=${card} cf=${cf} />`
-    : html`<p class="muted small"><${Icon} n="clip" /> ${tr('Dateien kannst du anhängen, sobald der Deal angelegt ist.')}</p>`}
-    <div class="deal-foot">
-      <div class="form-actions">
-        <button class="btn primary" form="deal-form" disabled=${busy || !dirty || !form.title.trim()}>${isNew ? tr('Anlegen') : tr('Speichern')}</button>
-        ${card && html`<span class="spacer"></span>
-          <button type="button" class="btn ghost" onClick=${kopiereLink} title=${tr('Link auf diesen Deal kopieren, etwa für eine Mail oder Notiz')}>
-            <${Icon} n="link" />${tr('Link kopieren')}</button>`}
-        ${card && !isGuest && html`<button type="button" class="btn ghost" onClick=${archive}>${card.archived ? tr('Wiederherstellen') : tr('Archivieren')}</button>`}
-      </div>
-      ${card && html`<p class="meta">${tr('Angelegt')} ${fullDate(card.created_at)} ${tr('· geändert')} ${relDate(card.updated_at)}</p>`}
-      ${history.length > 0 && html`<details class="more history"><summary>${tr('Verlauf')} <span class="count">${history.length}</span></summary>
-        ${history.map((e) => html`<div class="hist-row" key=${e.id}>
-          <span class="muted">${fullDate(e.at)}</span> <strong>${!e.actor ? tr('System') : e.actor.toLowerCase() === me ? 'Du' : idx.userName.get(e.actor.toLowerCase()) || e.actor}</strong> ${historyText(e, idx)}</div>`)}
-      </details>`}
     </div>
+  <//>`;
+
+  // ---- Eigenschaften: links die Bezeichnung, rechts der Wert zum Anklicken ----
+  const zeile = (icon, label, inhalt, cls = '') => html`<div class=${'eig-z' + (cls ? ' ' + cls : '')}><dt><${Icon} n=${icon} />${label}</dt><dd>${inhalt}</dd></div>`;
+  const anrufe = person ? (person.phones || []).filter((ph) => telHref(ph)).slice(0, 2) : [];
+  const kontaktKnoepfe = person && html`<span class="eig-knoepfe">
+    ${anrufe.map((ph) => html`<a key=${ph} class="icon-btn" href=${telHref(ph)} title=${tr('{0} anrufen: {1}', { 0: person.name, 1: ph })}
+      aria-label=${tr('{0} anrufen', { 0: person.name })} data-person=${person.id} data-card=${card?.id || ''}><${Icon} n="phone" /></a>`)}
+    ${person.emails?.[0] && html`<a class="icon-btn" href=${kannSenden && card ? `#/mail/neu?an=${encodeURIComponent(person.emails[0])}&karte=${card.id}` : 'mailto:' + person.emails[0]}
+      title=${tr('Mail an {0} schreiben', { 0: person.name })} aria-label=${tr('Mail an {0} schreiben', { 0: person.name })}><${Icon} n="mail" /></a>`}
+  </span>`;
+  const naechste = offen[0];
+  const naechsteInfo = naechste && dueInfo(naechste.faellig);
+  const eigenschaften = html`<dl class="eig">
+    ${isGuest && !isNew
+    ? zeile('person', tr('Kontakt'), (person || org) ? html`<span class="ell">${[person?.name, org?.name].filter(Boolean).join(' · ')}</span>${kontaktKnoepfe}`
+      : html`<span class="leer-t">${tr('Niemand')}</span>`)
+    : html`
+      ${zeile('person', tr('Kontakt'), html`<${Combobox} still items=${persons} value=${cur.person_id} onChange=${pickPerson} placeholder=${tr('Kontakt suchen oder neu anlegen')}
+        label=${(p) => p.name} sub=${(p) => idx.org.get(p.org_id)?.name} href=${(p) => `#/kontakt/${p.id}`}
+        onCreate=${async (name) => (await actions.save('persons', { name })).id} />${kontaktKnoepfe}`)}
+      ${zeile('building', tr('Firma'), html`<${Combobox} still items=${organizations} value=${cur.org_id} onChange=${pickOrg} placeholder=${tr('Firma suchen oder neu anlegen')}
+        label=${(o) => o.name} href=${(o) => `#/firma/${o.id}`}
+        onCreate=${async (name) => (await actions.save('organizations', { name })).id} />`)}`}
+    ${users.length > 1 && zeile('users', tr('Zuständig'), html`<${MultiPick} options=${assigneeOptions} value=${cur.assignees} onToggle=${toggleAssignee} empty=${tr('Niemand')} />`)}
+    ${card && zeile('clock', tr('Nächster Schritt'), naechste
+      ? html`<button type="button" class=${'akt-badge naechste ' + (naechsteInfo?.cls || '')} onClick=${() => zuReiter('akt')} title=${tr('Zu den Aktivitäten')}>
+          <span class="ell">${aktName(naechste)}</span> · ${naechsteInfo?.label}${aktZeit(naechste) ? ` ${aktZeit(naechste)}` : ''}</button>`
+      : html`<button type="button" class="eig-leer" onClick=${neueAkt}>${tr('Nichts geplant')} · <span class="eig-plan">${tr('Planen')}</span></button>`)}
+    ${zeile('tag', tr('Labels'), html`<${InlineLabels} value=${cur.labels} onChange=${setLabels} />`)}
+    ${card && !isGuest && ownProject && guests.length > 0 && zeile('share', tr('Geteilt mit'), html`<div class="chips">${guests.map((u) => html`<button type="button" key=${u.email}
+        class=${'chip toggle share' + (shares.some((x) => x.email.toLowerCase() === u.email) ? ' on' : '')} aria-pressed=${shares.some((x) => x.email.toLowerCase() === u.email)}
+        onClick=${() => toggleShare(u)}>${u.name}</button>`)}</div>`, 'eig-teilen')}
+    ${card && !isGuest && ownProject && guests.length > 0 && html`<p class="eig-hinweis muted small">${sharedNames.length
+      ? tr('{0} sieht diesen Deal und seine Notizen, außer denen mit Schloss. Mails, Meetings und andere Deals nicht.', { 0: sharedNames.join(', ') })
+      : tr('Nur du siehst diesen Deal. Antippen, um ihn zu teilen.')}</p>`}
+    ${card && !isGuest && !ownProject && zeile('share', tr('Geteilt von'), html`<span>${idx.userName.get(idx.ownerOf(card.project_id)) || idx.ownerOf(card.project_id)}</span>`)}
+    ${fromMeeting && zeile('video', tr('Meeting'), html`<a class="ell" href=${`#/meeting/${fromMeeting.id}`}>${fromMeeting.title}</a><span class="muted small">${shortDate(fromMeeting.held_at)}</span>`)}
+  </dl>`;
+
+  // ---- Reiter: Alles als Zeitleiste, dazu Notizen, Aktivitäten, Mails und Dateien ----
+  const REITER = card ? [
+    ['alles', tr('Alles'), null],
+    ['notizen', tr('Notizen'), notizen.notes?.length],
+    ['akt', tr('Aktivitäten'), offen.length],
+    ...(zeigeMails ? [['mails', tr('Mails'), mailDaten.mails?.length]] : []),
+    ['dateien', tr('Dateien'), cf.files?.length],
+  ] : [];
+  const feed = card && reiter === 'alles' ? [
+    ...(notizen.notes || []).map((n) => ({ k: 'n' + n.id, t: ts(n.created_at), n })),
+    ...(zeigeMails ? mailDaten.mails || [] : []).map((m) => ({ k: 'm' + m.id, t: ts(m.sent_at), m })),
+    ...akts.filter((a) => a.erledigt_at).map((a) => ({ k: 'a' + a.id, t: ts(a.erledigt_at), a })),
+    ...history.filter((e) => !VERLAUF_DOPPELT.has(e.kind)).map((e) => ({ k: 'h' + e.id, t: ts(e.at), e })),
+  ].sort((a, b) => b.t - a.t) : [];
+  const laedt = notizen.notes === null || (zeigeMails && mailDaten.mails === null);
+  const zl = (icon, k, inhalt, cls = '') => html`<div class=${'zl' + (cls ? ' ' + cls : '')} key=${k}><span class="zl-ico"><${Icon} n=${icon} /></span><div class="zl-main">${inhalt}</div></div>`;
+  const zeitleiste = html`<div class="zeitleiste">
+    ${offen.map((a) => {
+    const di = dueInfo(a.faellig);
+    return zl(AKT[a.art]?.icon || 'bell', 'o' + a.id, html`<div class="zl-zeile">
+        <button type="button" class="zl-text zl-link" onClick=${() => zuReiter('akt')} title=${tr('Ändern')}><b>${aktName(a)}</b>
+          <span class=${'akt-when ' + (di?.cls || '')}>${di?.label}${aktZeit(a) ? ` ${aktZeit(a)}` : ''}</span></button>
+        <button type="button" class="check" onClick=${() => actions.aktErledigt(a)} title=${tr('Erledigt')} aria-label=${tr('{0} erledigt', { 0: aktName(a) })}><${Icon} n="check" /></button>
+      </div>`, 'geplant');
+  })}
+    ${feed.slice(0, mehr).map((x) => (x.n ? zl('note', x.k, html`<${NoteItem} note=${x.n} onSave=${notizen.update} onDelete=${notizen.remove} />`, 'zl-notiz')
+    : x.m ? zl('mail', x.k, html`<${EmailItem} mail=${x.m} people=${mailDaten.people.get(x.m.id)} />`, 'zl-mail')
+      : x.a ? zl(AKT[x.a.art]?.icon || 'check', x.k, html`<div class="zl-zeile"><span class="zl-text">${verlaufSatz(x.a.erledigt_von, tr('hat „{0}“ erledigt', { 0: aktName(x.a) }), idx, me)}
+          ${ergebnisName(x.a) && html` <span class=${'akt-erg erg-' + x.a.ergebnis}>${ergebnisName(x.a)}</span>`}</span><span class="zl-wann">${relDate(x.a.erledigt_at)}</span></div>`, 'klein')
+        : zl('lines', x.k, html`<div class="zl-zeile"><span class="zl-text">${verlaufSatz(x.e.actor, historyText(x.e, idx), idx, me)}</span>
+          <span class="zl-wann" title=${fullDate(x.e.at)}>${relDate(x.e.at)}</span></div>`, 'klein')))}
+    ${feed.length > mehr && html`<button type="button" class="btn link sm" onClick=${() => setMehr(mehr + 50)}>${tr('Ältere anzeigen')}</button>`}
+    ${laedt && html`<p class="muted small">${tr('Lädt …')}</p>`}
+  </div>`;
+  const composer = card && html`<${NotesPanel} filter=${{ card_id: card.id }} daten=${notizen} pendingRef=${noteRef} ohneListe
+    defaults=${{ card_id: card.id, person_id: card.person_id, org_id: card.org_id }}
+    extra=${html`<button type="button" class="btn ghost sm" onClick=${neueAkt}><${Icon} n="clock" />${tr('Aktivität')}</button>
+      <label class=${'btn ghost sm' + (cf.busy ? ' disabled' : '')}><${Icon} n="clip" />${tr('Datei')}
+        <input type="file" multiple hidden disabled=${cf.busy} onChange=${(e) => { const l = [...e.target.files]; e.target.value = ''; zuReiter('dateien'); cf.upload(l); }} /></label>`} />`;
+
+  return html`<${Sheet} title=${isNew ? tr('Neuer Deal') : card.title} kopf=${ort} onClose=${leave} action=${headActions} seite>
+    <div class="drop-zone deal-innen" ...${dropProps}>
+    ${dropping && html`<div class="drop-hint"><${Icon} n="clip" />${tr('Dateien hier ablegen, sie hängen dann an „')}${card.title}“</div>`}
+    ${card?.archived && html`<div class="notice">${tr('Dieser Deal ist archiviert und erscheint nicht auf dem Board. Du findest ihn über die Suche und im Archiv der Pipeline unter „Erledigt“.')}
+      ${!isGuest && html`<div class="notice-actions"><button type="button" class="btn sm" onClick=${archive}>${tr('Wiederherstellen')}</button></div>`}</div>`}
+    ${answer && html`<div class="notice answer-notice">
+      <strong>${tr('Antwort da:')}</strong> ${tr('{name} hat {wann} geschrieben, „{betreff}“.', { name: answer.from_name || answer.from_email, wann: relDate(answer.sent_at).replace(/^\d/, tr('am $&')), betreff: answer.subject || tr('ohne Betreff') })}
+      ${tr('Der Hinweis verschwindet, sobald du den Deal änderst, eine Notiz schreibst oder antwortest.')}
+      ${kannSenden && html`<div class="notice-actions"><a class="btn sm" href=${`#/mail/neu?antwort=${answer.email_id}`}><${Icon} n="reply" />${tr('Antworten')}</a></div>`}
+    </div>`}
+    <div class="deal-kopf">
+      ${isGuest && !isNew ? html`<h2 class="deal-titel">${cur.title}</h2>` : html`
+      <textarea ref=${titleRef} rows="1" class="deal-titel" value=${form.title} placeholder=${tr('Was ist zu tun?')} aria-label=${tr('Titel')}
+        onInput=${(e) => set('title', e.target.value)} onBlur=${saveTitle}
+        onKeyDown=${(e) => {
+          if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (isNew) anlegen(); else e.target.blur(); }
+          if (e.key === 'Escape' && card) { e.stopPropagation(); set('title', card.title); setTimeout(() => e.target.blur()); }
+        }}></textarea>
+      ${aehnliche.length > 0 && html`<p class="dupe-hint"><${Icon} n="copy" /><span>${tr('Gibt es schon ähnlich:')} ${aehnliche.map((h, i) => html`${i ? ', ' : ''}<a key=${h.card.id}
+        href=${`#/karte/${h.card.id}`} onClick=${() => { routeGuard = null; }}>${h.card.title}</a>${h.archived ? html` <span class="muted">${tr('(archiviert)')}</span>` : ''}`)}</span></p>`}`}
+      <div class="deal-pills">${prioChip}${wertChip}</div>
+    </div>
+    ${eigenschaften}
+    ${isNew ? html`<div class="deal-neu-fuss">
+        <p class="muted small"><${Icon} n="clip" /> ${tr('Notizen, Aktivitäten und Dateien kannst du ergänzen, sobald der Deal angelegt ist.')}</p>
+        <div class="form-actions"><button type="button" class="btn primary" disabled=${busy || !form.title.trim()} onClick=${anlegen}>${tr('Anlegen')}</button></div>
+      </div>`
+    : html`<div class="reiter-block">
+      <div class="reiter" role="tablist" aria-label=${tr('Bereiche')}>${REITER.map(([k, l, n]) => html`<button type="button" key=${k} role="tab"
+        aria-selected=${reiter === k} class=${'reiter-k' + (reiter === k ? ' on' : '')} onClick=${() => zuReiter(k)}>${l}${n > 0 && html`<span class="reiter-n">${n}</span>`}</button>`)}</div>
+      <div class="reiter-neu" hidden=${!(reiter === 'alles' || reiter === 'notizen')}>${composer}</div>
+      <div class="reiter-inhalt" role="tabpanel">
+        ${reiter === 'alles' && zeitleiste}
+        ${reiter === 'notizen' && (notizen.notes === null ? html`<p class="muted small">${tr('Lädt …')}</p>`
+      : notizen.notes.length ? html`<div class="notes">${notizen.notes.map((n) => html`<${NoteItem} key=${n.id} note=${n} onSave=${notizen.update} onDelete=${notizen.remove} />`)}</div>`
+        : html`<p class="muted small">${tr('Noch keine Notizen.')}</p>`)}
+        ${reiter === 'akt' && html`<${AktivitaetenPanel} cls="im-reiter" list=${akts} neu=${{ card_id: card.id }} oeffnen=${aktNeu}>
+          <div class="field wieder-field"><span>${toWait ? tr('Warte auf Antwort, wieder vorlegen') : tr('Wieder vorlegen')}</span>
+            <div class="seg wrap">${FOLLOW_STEPS.map(([d, l]) => html`<button type="button" key=${d} class="seg-btn" onClick=${() => followUp(d)}>${tr('in')} ${l}</button>`)}</div>
+            <p class="muted small">${toWait ? tr('Schiebt den Deal nach „{name}“ und legt', { name: stageLabel(waitStage.name) }) : tr('Legt')} ${tr('eine Aktivität „Wiedervorlage“ an oder verschiebt die vorhandene. Sie kommt rechtzeitig auf der Übersicht hoch.')}</p>
+          </div>
+        <//>`}
+        ${reiter === 'mails' && (mailDaten.mails?.length === 0 ? html`<p class="muted small">${tr('Keine Mails mit diesem Kontakt.')}</p>` : html`<${EmailsPanel} daten=${mailDaten} />`)}
+        ${reiter === 'dateien' && html`<${FilesPanel} card=${card} cf=${cf} />`}
+      </div>
+    </div>`}
     </div>
   <//>`;
 }
@@ -4289,13 +4459,15 @@ function CardSheet({ id, query }) {
 // darunter aufklappbar das Erledigte. Nach dem Abhaken fragt der Bereich nach dem nächsten Schritt.
 // list: alle Aktivitäten, die hier gelten (auch erledigte). neu: Verknüpfung für neue ({ card_id } oder { person_id } …).
 // mitDeal: bei Kontakt und Firma steht dabei, an welchem Deal oder Kontakt die Aktivität hängt.
-function AktivitaetenPanel({ list, neu, mitDeal = false, cls = '', children }) {
+// oeffnen (v89): Zahl, die beim Erhöhen das Formular für eine neue Aktivität öffnet, etwa aus dem Deal-Fenster.
+function AktivitaetenPanel({ list, neu, mitDeal = false, cls = '', oeffnen = 0, children }) {
   const { idx, actions } = useApp();
   const [form, setForm] = useState(null);
   const [weiter, setWeiter] = useState(false);
   const [busy, setBusy] = useState(false);
   const textRef = useRef(null);
   useEffect(() => { if (form) textRef.current?.focus(); }, [form?.id, form === null]);
+  useEffect(() => { if (oeffnen) start(); }, [oeffnen]);
   const today = todayStr();
   const offen = list.filter((a) => !a.erledigt_at).sort(byAkt);
   const erledigt = list.filter((a) => a.erledigt_at).sort((a, b) => ts(b.erledigt_at) - ts(a.erledigt_at));
@@ -4493,9 +4665,38 @@ function linkDeals(htmlText, idx) {
   }).join('');
 }
 
-function NotesPanel({ filter, defaults, pendingRef }) {
-  const { actions, isMobile, isGuest, users, me, idx } = useApp();
+// Notizen zu einem Filter laden (v89 aus NotesPanel gelöst), damit das Deal-Fenster sie auch in der Zeitleiste zeigt.
+// filter null lädt nichts.
+function useNotes(filter) {
+  const { actions, isGuest } = useApp();
   const [notes, setNotes] = useState(null);
+  const key = filter ? JSON.stringify(filter) : '';
+  useEffect(() => {
+    if (!filter) return undefined;
+    let alive = true;
+    setNotes(null);
+    db.list('notes', filter)
+      // Für Gäste filtert die Datenbank Notizen mit Schloss heraus, das hier gilt für die Demo
+      .then((n) => { if (alive) setNotes(n.filter((x) => !isGuest || !x.private).sort(byCreatedDesc)); })
+      .catch((e) => { actions.fail(e); if (alive) setNotes([]); });
+    return () => { alive = false; };
+  }, [key]);
+  async function update(note, fields) {
+    const n = await db.update('notes', note.id, typeof fields === 'string' ? { content: fields } : fields);
+    setNotes((l) => l.map((x) => (x.id === n.id ? n : x)));
+  }
+  async function remove(note) {
+    await db.remove('notes', note.id);
+    setNotes((l) => l.filter((x) => x.id !== note.id));
+  }
+  return { notes, setNotes, update, remove };
+}
+
+// daten: Notizen aus useNotes von außen (Deal-Fenster). ohneListe: nur das Eingabefeld. extra: weitere Knöpfe neben „Notiz speichern“.
+function NotesPanel({ filter, defaults, pendingRef, daten, ohneListe, extra }) {
+  const { actions, isMobile, isGuest, users, me, idx } = useApp();
+  const eigene = useNotes(daten ? null : filter);
+  const { notes, setNotes, update, remove } = daten || eigene;
   const [text, setText] = useState('');
   const [priv, setPriv] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -4506,17 +4707,6 @@ function NotesPanel({ filter, defaults, pendingRef }) {
     setText((t) => (t && !/\s$/.test(t) ? `${t} ${tag}` : `${t}${tag}`));
     textRef.current?.focus();
   };
-  const key = JSON.stringify(filter);
-
-  useEffect(() => {
-    let alive = true;
-    setNotes(null);
-    db.list('notes', filter)
-      // Für Gäste filtert die Datenbank Notizen mit Schloss heraus, das hier gilt für die Demo
-      .then((n) => { if (alive) setNotes(n.filter((x) => !isGuest || !x.private).sort(byCreatedDesc)); })
-      .catch((e) => { actions.fail(e); if (alive) setNotes([]); });
-    return () => { alive = false; };
-  }, [key]);
 
   // Gibt zurück, ob gespeichert wurde (für „Speichern“ oben in der Karte)
   async function add(e) {
@@ -4545,18 +4735,10 @@ function NotesPanel({ filter, defaults, pendingRef }) {
       return true;
     } catch (err) { actions.fail(err); return false; } finally { setBusy(false); }
   }
-  if (pendingRef) pendingRef.current = { pending: () => !!text.trim(), save: () => add() };
-  async function update(note, fields) {
-    const n = await db.update('notes', note.id, typeof fields === 'string' ? { content: fields } : fields);
-    setNotes((l) => l.map((x) => (x.id === n.id ? n : x)));
-  }
-  async function remove(note) {
-    await db.remove('notes', note.id);
-    setNotes((l) => l.filter((x) => x.id !== note.id));
-  }
+  if (pendingRef) pendingRef.current = { pending: () => !!text.trim(), save: () => add(), focus: () => textRef.current?.focus() };
 
-  return html`<section class="notes">
-    <h3>${tr('Notizen')} ${notes && html`<span class="count">${notes.length}</span>`}</h3>
+  return html`<section class=${'notes' + (ohneListe ? ' nur-neu' : '')}>
+    ${!ohneListe && html`<h3>${tr('Notizen')} ${notes && html`<span class="count">${notes.length}</span>`}</h3>`}
     <form class="note-new" onSubmit=${add}>
       <textarea ref=${textRef} rows="3" placeholder=${filter.card_id && others.length ? tr('Notiz schreiben … mit @Name erwähnst du jemanden') : tr('Notiz schreiben …')}
         value=${text} onInput=${(e) => setText(e.target.value)}
@@ -4569,10 +4751,11 @@ function NotesPanel({ filter, defaults, pendingRef }) {
         ${!isGuest && filter.card_id && html`<label class="check-line small" title=${tr('Nur du siehst diese Notiz, alle anderen mit Zugriff auf den Deal nicht')}>
           <input type="checkbox" checked=${priv} onChange=${(e) => setPriv(e.target.checked)} /><${Icon} n="lock" />${tr('Nur für mich')}</label>`}
         ${!isMobile && html`<span class="hint">${tr('Strg + Enter speichert')}</span>`}
+        ${extra}
         <button class="btn primary sm" disabled=${busy || !text.trim()}>${tr('Notiz speichern')}</button>
       </div>
     </form>
-    ${notes === null
+    ${ohneListe ? null : notes === null
     ? html`<p class="muted small">${tr('Lädt …')}</p>`
     : notes.map((n) => html`<${NoteItem} key=${n.id} note=${n} showCard=${!filter.card_id} onSave=${update} onDelete=${remove} />`)}
   </section>`;
@@ -5831,13 +6014,14 @@ function useMailSpur(m) {
 }
 const spurKurz = (s) => (s.klicks ? `${s.klicks === 1 ? tr('1 Klick') : tr('{klicks} Klicks', { klicks: s.klicks })}` : s.geoeffnet ? tr('geöffnet') : tr('noch nicht geöffnet'));
 
-function EmailsPanel({ personIds }) {
+// Mails der Kontakte laden (v89 aus EmailsPanel gelöst), für die Zeitleiste im Deal. personIds null lädt nichts.
+function useMails(personIds) {
   const { actions, idx } = useApp();
   const [mails, setMails] = useState(null);
   const [people, setPeople] = useState(new Map());
-  const [limit, setLimit] = useState(10);
-  const key = personIds.join(',');
+  const key = personIds ? personIds.join(',') : null;
   useEffect(() => {
+    if (key === null) return undefined;
     let alive = true;
     setMails(null);
     (async () => {
@@ -5854,7 +6038,14 @@ function EmailsPanel({ personIds }) {
     })().catch((e) => { actions.fail(e); if (alive) setMails([]); });
     return () => { alive = false; };
   }, [key]);
+  return { mails, people };
+}
 
+// daten: Mails aus useMails von außen (Deal-Fenster)
+function EmailsPanel({ personIds, daten }) {
+  const eigene = useMails(daten ? null : personIds);
+  const { mails, people } = daten || eigene;
+  const [limit, setLimit] = useState(10);
   if (mails && mails.length === 0) return null;
   return html`<section class="notes mails">
     <h3>${tr('E-Mails')} ${mails && html`<span class="count">${mails.length}</span>`}</h3>
