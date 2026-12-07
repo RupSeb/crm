@@ -2,6 +2,10 @@
 <html lang="de">
 <head>
   <meta charset="utf-8">
+  <!-- Content-Security-Policy (v91): zweite Sperre hinter DOMPurify. GitHub Pages kann keine Header senden, deshalb als Meta-Tag.
+       Der sha256-Wert gehört zum kleinen Skript unten. Wer es ändert, muss den Wert neu berechnen, sonst läuft es nicht.
+       jsdelivr nur für die Texterkennung der Visitenkarten (Tesseract), Supabase für Daten und Edge Functions. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-dkX5fhXOz24m2a/kdSG3rj+TkyQbWJpAHwB/Hl//AFs=' 'wasm-unsafe-eval' https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/ https://cdn.jsdelivr.net/npm/tesseract.js@v5.1.1/ https://cdn.jsdelivr.net/npm/tesseract.js-core@v5.1.1/; worker-src 'self' blob:; connect-src 'self' https://erdrvhhhyqxoqccrcmub.supabase.co wss://erdrvhhhyqxoqccrcmub.supabase.co https://cdn.jsdelivr.net; img-src 'self' data: blob: https:; media-src 'self' blob: https:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#1c2723">
   <meta name="mobile-web-app-capable" content="yes">
