@@ -679,7 +679,8 @@ const SB_DATEN = ['kontakte', 'firmen'];
 const IST_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
 const sucheOeffnen = () => dispatchEvent(new CustomEvent('crm-suche'));
 function Sidebar({ tabs, tab, navCount, boardProjekt }) {
-  const { projects, cards, idx, actions, me, isGuest } = useApp();
+  const { projects, cards, idx, actions, me, isGuest, isLeser } = useApp();
+  const einfach = isGuest || isLeser;
   const offen = useMemo(() => {
     const m = new Map();
     for (const c of cards) if (!c.archived && !idx.stage.get(c.stage_id)?.is_done) m.set(c.project_id, (m.get(c.project_id) || 0) + 1);
@@ -702,11 +703,11 @@ function Sidebar({ tabs, tab, navCount, boardProjekt }) {
   }
   const ich = idx.userName.get(me) || me.split('@')[0];
   return html`<aside class="sidebar" aria-label=${tr('Navigation')}>
-    <a class="sb-brand" href=${isGuest ? '#/geteilt' : '#/heute'} title=${APP_NAME}><${BrandMark} /><span class="brand-name">${APP_NAME}</span></a>
-    ${!isGuest && html`<button type="button" class="sb-suche" onClick=${sucheOeffnen} title=${tr('Suchen in Deals, Kontakten, Firmen und Meetings')}>
+    <a class="sb-brand" href=${isGuest ? '#/geteilt' : isLeser ? '#/kontakte' : '#/heute'} title=${APP_NAME}><${BrandMark} /><span class="brand-name">${APP_NAME}</span></a>
+    ${!einfach && html`<button type="button" class="sb-suche" onClick=${sucheOeffnen} title=${tr('Suchen in Deals, Kontakten, Firmen und Meetings')}>
       <${Icon} n="search" /><span class="sb-t">${tr('Suchen')}</span><kbd>${IST_MAC ? '⌘' : tr('Strg')} K</kbd></button>`}
     <nav class="sb-nav">
-      ${isGuest ? tabs.map(link) : html`
+      ${einfach ? tabs.map(link) : html`
         ${reiter(SB_HAUPT)}
         <div class="sb-label"><span class="sb-t">${tr('Pipelines')}</span>
           <button type="button" class="sb-plus" onClick=${neuePipeline} title=${tr('Pipeline anlegen')} aria-label=${tr('Pipeline anlegen')}><${Icon} n="plus" /></button></div>
@@ -1113,7 +1114,7 @@ function Main({ session }) {
     const frag = async () => {
       const a = offenerAnruf;
       const d = dataRef.current;
-      if (!a || !a.weg || document.visibilityState !== 'visible' || !d || d.role === 'gast') return;
+      if (!a || !a.weg || document.visibilityState !== 'visible' || !d || d.role === 'gast' || d.role === 'leser') return;
       if (document.querySelector('.ask-overlay')) return;
       merkeAnruf(null);
       const alter = Date.now() - a.at;
@@ -1294,7 +1295,7 @@ function Main({ session }) {
 
   // Zahl an „Übersicht“ und am App-Symbol: Antworten auf wartende Aufgaben und fällige Wiedervorlagen
   const attention = useMemo(() => {
-    if (!data || !idx || data.role === 'gast') return { n: 0, title: '' };
+    if (!data || !idx || data.role === 'gast' || data.role === 'leser') return { n: 0, title: '' };
     const f = followUpOf(myOpen(data.cards, (session?.user?.email || '').toLowerCase()), idx);
     const title = [f.answered.length && tr('{0} da', { 0: f.answered.length === 1 ? tr('1 Antwort') : tr('{n} Antworten', { n: f.answered.length }) }),
       f.dueAll.length && tr('{n} fällig', { n: f.dueAll.length })].filter(Boolean).join(', ');
@@ -1333,9 +1334,14 @@ function Main({ session }) {
 
   const me = (session?.user?.email || '').toLowerCase();
   const isGuest = data.role === 'gast';
-  // Archivierte Projekte (35_projekt_archiv.sql) stehen in keiner Auswahl, ihre Namen kennt idx.project weiter
-  const ctx = { ...data, projects: data.projects.filter((p) => !p.archiviert), alleProjekte: data.projects,
-    idx, actions, isMobile, session, me, isGuest, kStand };
+  // Leser (48_leser.sql, seit v93): sehen nur ihre eigenen Kontakte und können sie nur lesen
+  const isLeser = data.role === 'leser';
+  const einfach = isGuest || isLeser;
+  // Archivierte Projekte (35_projekt_archiv.sql) stehen in keiner Auswahl, ihre Namen kennt idx.project weiter.
+  // Leser stehen in keiner Auswahl für Zuständig, Teilen oder Erwähnen, ihre Namen kennt idx.userName weiter.
+  const ctx = { ...data, users: data.users.filter((u) => u.role !== 'leser'),
+    projects: data.projects.filter((p) => !p.archiviert), alleProjekte: data.projects,
+    idx, actions, isMobile, session, me, isGuest, isLeser, kStand };
   const renderPage = ([s, id, sub]) => {
     switch (s) {
       case 'board': return html`<${Board} projectId=${id} archiv=${sub === 'archiv'} />`;
@@ -1361,6 +1367,11 @@ function Main({ session }) {
     bg = ['geteilt'];
     const newOk = a === 'neu' && (idx.projectSharesOf.get(Number(route.query.get('projekt'))) || []).length > 0;
     if (sec === 'karte' && (a !== 'neu' || newOk)) overlay = html`<${CardSheet} key=${'c' + a} id=${a} query=${route.query} />`;
+    if (sec === 'einstellungen') overlay = html`<${SettingsSheet} key="settings" onLogout=${logout} />`;
+    if (sec === 'claude') overlay = html`<${ClaudeSheet} key="claude" query=${route.query} />`;
+  } else if (isLeser) {
+    // Leser: Kontaktliste, einzelner Kontakt, Einstellungen und Claude, alles andere führt zur Liste
+    bg = sec === 'kontakt' && a ? ['kontakt', a] : ['kontakte'];
     if (sec === 'einstellungen') overlay = html`<${SettingsSheet} key="settings" onLogout=${logout} />`;
     if (sec === 'claude') overlay = html`<${ClaudeSheet} key="claude" query=${route.query} />`;
   } else if (sec === 'karte') {
@@ -1401,9 +1412,10 @@ function Main({ session }) {
   }
   const page = isGuest ? html`<${GuestHome} />` : renderPage(bg);
   const tab = isGuest ? 'geteilt' : TAB_OF[bg[0]] || 'heute';
-  const tabs = isGuest ? [['geteilt', tr('Geteilt'), 'board', '#/geteilt']] : TABS;
+  const tabs = isGuest ? [['geteilt', tr('Geteilt'), 'board', '#/geteilt']]
+    : isLeser ? [['kontakte', tr('Kontakte'), 'person', '#/kontakte']] : TABS;
   // Kleine Zahlen wie in Pipedrive: was auf der Übersicht ansteht, neue Mails seit dem letzten Blick ins Postfach
-  const navCount = isGuest ? {} : {
+  const navCount = einfach ? {} : {
     heute: [attention.n, attention.title, 'warn'],
     postfach: [data.postfach_neu || 0, tr('{postfach_neu} neu seit deinem letzten Blick ins Postfach', { postfach_neu: data.postfach_neu }), ''],
     kampagnen: (() => { const n = [...kStand.values()].reduce((x, st) => x + st.dran.length, 0); return [n, tr('Heute {n} Kampagnen-Mails dran', { n }), '']; })(),
@@ -1418,25 +1430,25 @@ function Main({ session }) {
     || ctx.projects.find((p) => p.id === Number(ls.get('crm-project'))) || ctx.projects[0])?.id ?? null;
 
   return html`<${Ctx.Provider} value=${ctx}>
-    <div class=${'shell' + (isGuest ? ' guest' : '') + (isMobile ? '' : ' mit-leiste')}>
+    <div class=${'shell' + (einfach ? ' guest' : '') + (isMobile ? '' : ' mit-leiste')}>
       ${!isMobile && html`<${Sidebar} tabs=${tabs} tab=${tab} navCount=${navCount} boardProjekt=${boardProjekt} />`}
       ${isMobile && html`<header class="topbar">
-        <a class="brand" href=${isGuest ? '#/geteilt' : '#/heute'}><${BrandMark} /><span class="brand-name">${APP_NAME}</span></a>
+        <a class="brand" href=${isGuest ? '#/geteilt' : isLeser ? '#/kontakte' : '#/heute'}><${BrandMark} /><span class="brand-name">${APP_NAME}</span></a>
         <div class="topbar-end">
-          ${!isGuest && html`<button type="button" class="icon-btn" onClick=${sucheOeffnen} title=${tr('Suchen')} aria-label=${tr('Suchen')}><${Icon} n="search" /></button>`}
+          ${!einfach && html`<button type="button" class="icon-btn" onClick=${sucheOeffnen} title=${tr('Suchen')} aria-label=${tr('Suchen')}><${Icon} n="search" /></button>`}
           ${DEMO && html`<span class="badge demo">${tr('Demo')}</span>`}
           <a class="icon-btn" href="#/einstellungen" title=${tr('Einstellungen')} aria-label=${tr('Einstellungen')}><${Icon} n="settings" /></a>
         </div>
       </header>`}
       <main class="main">${page}</main>
-      ${!isGuest && html`<${SuchPalette} />`}
+      ${!einfach && html`<${SuchPalette} />`}
       <nav class="tabbar">
-        ${(isGuest ? tabs : tabs.filter(([key]) => TABS_HANDY.includes(key))).map(([key, label, icon, href]) => html`<a key=${key} href=${href}
+        ${(einfach ? tabs : tabs.filter(([key]) => TABS_HANDY.includes(key))).map(([key, label, icon, href]) => html`<a key=${key} href=${href}
           class=${tab === key ? 'on' : ''} onClick=${() => setMehr(false)}><span class="tab-ico"><${Icon} n=${icon} />${countMark(key)}</span><span>${label}</span></a>`)}
-        ${!isGuest && html`<button type="button" class=${'tab-mehr' + (mehr || !TABS_HANDY.includes(tab) || sec === 'einstellungen' ? ' on' : '')}
+        ${!einfach && html`<button type="button" class=${'tab-mehr' + (mehr || !TABS_HANDY.includes(tab) || sec === 'einstellungen' ? ' on' : '')}
           aria-expanded=${mehr} onClick=${() => setMehr(!mehr)}><span class="tab-ico"><${Icon} n="more" /></span><span>${tr('Mehr')}</span></button>`}
       </nav>
-      ${mehr && !isGuest && html`<div class="mehr-hinten" onClick=${() => setMehr(false)}></div>
+      ${mehr && !einfach && html`<div class="mehr-hinten" onClick=${() => setMehr(false)}></div>
         <nav class="mehr-menue" aria-label=${tr('Weitere Bereiche')}>
           ${[...tabs.filter(([key]) => !TABS_HANDY.includes(key)), ['einstellungen', tr('Einstellungen'), 'settings', '#/einstellungen']]
             .map(([key, label, icon, href]) => html`<a key=${key} href=${href} class=${tab === key || sec === key ? 'on' : ''}
@@ -1908,7 +1920,7 @@ function SprachKnoepfe({ busy, onPick }) {
 }
 
 function SettingsSheet({ onLogout }) {
-  const { session, actions, claude, isGuest } = useApp();
+  const { session, actions, claude, isGuest, isLeser } = useApp();
   const [theme, setTheme] = useState(ls.get('crm-theme') || '');
   const [ownTiles, setOwnTiles] = useState(() => Object.keys(tileColors()).length > 0);
   const [newFactor, setNewFactor] = useState(false);
@@ -1938,14 +1950,14 @@ function SettingsSheet({ onLogout }) {
         <p class="small">${claude?.verbunden ? tr('Mit dem CRM verbunden.') : claude?.freigabe ? tr('Verbindung getrennt, einmal neu verbinden.') : tr('Noch nicht mit dem CRM verbunden.')}</p>
         <div class="form-actions"><a class="btn" href="#/claude"><${Icon} n="spark" />${claude?.verbunden ? tr('Claude und CRM') : tr('Claude verbinden')}</a></div>
       </div>
-      <div class="field"><span>${tr('Kacheln der Übersicht')}</span>
+      ${!isLeser && html`<div class="field"><span>${tr('Kacheln der Übersicht')}</span>
         <p class="muted small">${tr('Jede Kachel hat oben rechts einen Farbpunkt. Antippen öffnet die Farbauswahl, die Farbe gilt für dieses Gerät.')}</p>
         ${ownTiles && html`<div class="form-actions"><button type="button" class="btn" onClick=${() => {
     ls.set('crm-tiles', '{}');
     setOwnTiles(false);
     actions.notify(tr('Die Kacheln haben wieder ihre Standardfarben.'));
   }}>${tr('Kachelfarben zurücksetzen')}</button></div>`}
-      </div>
+      </div>`}
       <div class="field"><span>${tr('Konto')}</span>
         <p class="small">${DEMO ? tr('Demo-Modus, Daten nur in diesem Browser') : tr('Angemeldet als {0}, mit Zwei-Faktor-Anmeldung', { 0: session.user?.email || '' })}</p>
         <div class="form-actions">
@@ -1953,12 +1965,12 @@ function SettingsSheet({ onLogout }) {
         </div>
       </div>
       <${InstallSettings} />
-      <${PushSettings} />
-      <${GoogleAccounts} />
-      ${!isGuest && html`<${KalenderSettings} />`}
-      ${!isGuest && html`<${TerminLinkSettings} />`}
-      ${!isGuest && html`<${MailVorlagenSettings} />`}
-      ${!isGuest && html`<${ProjekteSettings} />`}
+      ${!isLeser && html`<${PushSettings} />`}
+      ${!isLeser && html`<${GoogleAccounts} />`}
+      ${!isGuest && !isLeser && html`<${KalenderSettings} />`}
+      ${!isGuest && !isLeser && html`<${TerminLinkSettings} />`}
+      ${!isGuest && !isLeser && html`<${MailVorlagenSettings} />`}
+      ${!isGuest && !isLeser && html`<${ProjekteSettings} />`}
       <div class="field"><span>${tr('Zwei-Faktor')}</span>
         ${newFactor ? html`
           <p class="muted small">${tr('Neuen Faktor einrichten. Bis du den ersten Code bestätigst, gilt der bisherige weiter.')}</p>
@@ -7594,7 +7606,7 @@ function KampagneMailSheet({ k, st, onClose }) {
 // Kontakte
 // ---------------------------------------------------------------------------
 function PersonsList() {
-  const { persons, idx, isMobile } = useApp();
+  const { persons, idx, isMobile, isLeser } = useApp();
   const [q, setQ] = useStored('crm-q-kontakte', '');
   const [stored, setLabel] = useStored('crm-l-kontakte', '');
   const [sort, setSort] = useStored('crm-s-kontakte', 'neu');
@@ -7609,7 +7621,7 @@ function PersonsList() {
 
   return html`<div class="page">
     <${PageHead} title=${tr('Kontakte')} count=${list.length}
-      action=${html`<a class="btn" href="#/kontakte/visitenkarte"><${Icon} n="camera" />${tr('Visitenkarte')}</a>
+      action=${!isLeser && html`<a class="btn" href="#/kontakte/visitenkarte"><${Icon} n="camera" />${tr('Visitenkarte')}</a>
         ${!isMobile && html`<a class="btn primary" href="#/kontakte/neu"><${Icon} n="plus" />${tr('Kontakt')}</a>`}`} />
     <div class="toolbar">
       <${SearchBox} value=${q} onInput=${setQ} placeholder=${tr('Name, Firma, E-Mail, Telefon')} />
@@ -7621,7 +7633,7 @@ function PersonsList() {
       ${list.length > limit && html`<button class="btn ghost full" onClick=${() => setLimit(limit + 200)}>${tr('Weitere anzeigen')}</button>`}
       ${list.length === 0 && html`<p class="muted pad">${tr('Keine Kontakte gefunden.')}</p>`}
     </div>
-    ${isMobile && html`<${Fab} href="#/kontakte/neu" label=${tr('Neuer Kontakt')} />`}
+    ${isMobile && !isLeser && html`<${Fab} href="#/kontakte/neu" label=${tr('Neuer Kontakt')} />`}
   </div>`;
 }
 
@@ -7640,12 +7652,13 @@ function PersonRow({ person }) {
 }
 
 function PersonPage({ person: p }) {
-  const { idx, cards, actions, aktivitaeten } = useApp();
+  const { idx, cards, actions, aktivitaeten, isLeser } = useApp();
   if (!p) return html`<${NotFound} what=${tr('Kontakt')} href="#/kontakte" />`;
   const org = idx.org.get(p.org_id);
   const pcards = cards.filter((c) => c.person_id === p.id);
   // Ankaufsprofil gibt es seit 08.11.2026 nicht mehr als Feld, die Angaben stehen als Notiz am Kontakt (31_ankaufsprofil_als_notiz.sql)
-  const sug = suggestionsFor(p, idx);
+  // Ein Leser (48_leser.sql) sieht nur die Angaben und Kontaktknöpfe, ohne Bearbeiten, Labels, Notizen, Aktivitäten und Deals.
+  const sug = isLeser ? [] : suggestionsFor(p, idx);
   // Übernehmen setzt nur dieses Label, ein leerer Vorschlag gilt als erledigt
   const takeLabel = (l) => actions.save('persons', { id: p.id, labels: [...p.labels, l], label_vorschlag: sug.filter((x) => x !== l) }).catch(() => {});
   const dropSuggestion = () => actions.save('persons', { id: p.id, label_vorschlag: [] }).catch(() => {});
@@ -7656,7 +7669,7 @@ function PersonPage({ person: p }) {
       <div class="detail-title">
         <h1>${p.name}</h1>
         ${org && html`<a class="sub-link" href=${`#/firma/${org.id}`}>${org.name}</a>`}
-        ${idx.ownsRow(p) ? html`<${InlineLabels} value=${p.labels}
+        ${idx.ownsRow(p) && !isLeser ? html`<${InlineLabels} value=${p.labels}
           onChange=${(labels) => actions.save('persons', { id: p.id, labels }).catch(() => {})} />`
     : p.labels.length > 0 && html`<div class="chips">${p.labels.map((l) => html`<span class="chip" key=${l}>${l}</span>`)}</div>`}
         ${sug.length > 0 && html`<div class="chips suggest">
@@ -7666,13 +7679,13 @@ function PersonPage({ person: p }) {
         </div>`}
       </div>
       <${ClaudeButton} prompt=${claudeAsk.person(p)} cls="btn" />
-      <a class="btn" href=${`#/kontakt/${p.id}/bearbeiten`}>${tr('Bearbeiten')}</a>
+      ${!isLeser && html`<a class="btn" href=${`#/kontakt/${p.id}/bearbeiten`}>${tr('Bearbeiten')}</a>`}
     </div>
     <${ContactActions} phones=${p.phones} emails=${p.emails} personId=${p.id} />
-    ${p.emails.length > 0 && html`<div class="contact-actions">
+    ${p.emails.length > 0 && !isLeser && html`<div class="contact-actions">
       <a class="btn" href=${`#/termin/neu?gast=${p.id}`}><${Icon} n="calendar" />${tr('Termin einladen')}</a>
     </div>`}
-    <div class="detail-grid">
+    ${isLeser ? html`<p class="meta">${tr('Angelegt')} ${fullDate(p.created_at)}</p>` : html`<div class="detail-grid">
       <div class="detail-side">
         <${AktivitaetenPanel} mitDeal neu=${{ person_id: p.id }}
           list=${aktivitaeten.filter((a) => a.person_id === p.id || (a.card_id && idx.card.get(a.card_id)?.person_id === p.id))} />
@@ -7685,7 +7698,7 @@ function PersonPage({ person: p }) {
         <${NotesPanel} filter=${{ person_id: p.id }} defaults=${{ person_id: p.id, org_id: p.org_id }} />
         <${EmailsPanel} personIds=${[p.id]} />
       </div>
-    </div>
+    </div>`}
   </div>`;
 }
 

@@ -299,6 +299,9 @@ const TABLES = ['projects', 'stages', 'organizations', 'persons', 'cards', 'note
   'kampagnen', 'kampagne_schritte', 'kampagne_kontakte', 'sperrliste', 'angeheftet', 'kampagne_versand', 'mail_vorlagen', 'meeting_transkripte'];
 // Zum Ausprobieren der Gast-Ansicht: ?demo&gast in der Adresse
 const DEMO_GUEST = new URLSearchParams(location.search).has('gast');
+// Leser-Ansicht (48_leser.sql): ?demo&leser, bekommt wie in der Datenbank nur seine Kontakte und sonst nichts
+const DEMO_LESER = !DEMO_GUEST && new URLSearchParams(location.search).has('leser');
+const DEMO_LESER_KONTAKTE = 2;
 const DEMO_USERS = [
   { email: 'demo@beispiel.de', name: 'Alex Demo', role: 'owner' },
   { email: 'gast@beispiel.de', name: 'Gerd Gast', role: 'gast' },
@@ -557,7 +560,7 @@ let demoKonten = [
 ];
 
 const demo = {
-  async session() { return { user: { email: DEMO_GUEST ? 'gast@beispiel.de' : 'demo@beispiel.de' } }; },
+  async session() { return { user: { email: DEMO_GUEST ? 'gast@beispiel.de' : DEMO_LESER ? 'leser@beispiel.de' : 'demo@beispiel.de' } }; },
   hasStoredLogin: () => false,
   async onAuth() {},
   async signIn() { return demo.session(); },
@@ -572,8 +575,9 @@ const demo = {
   async oauthDetails() { return { client: { name: 'Claude' }, redirect_uri: 'https://claude.ai/api/mcp/auth_callback' }; },
   async oauthDecide() { return location.pathname + location.search; },
   async rpc(fn, args = {}) {
-    if (fn === 'my_role') return DEMO_GUEST ? 'gast' : 'owner';
-    if (fn === 'crm_users') return DEMO_USERS;
+    if (fn === 'my_role') return DEMO_GUEST ? 'gast' : DEMO_LESER ? 'leser' : 'owner';
+    if (fn === 'crm_users') return DEMO_LESER ? [] : DEMO_USERS;
+    if (DEMO_LESER) return null;
     if (fn === 'log_file') { logDemo(args.cid, 'datei', args.fname); persist(); }
     // Wie supabase/35_projekt_archiv.sql
     if (fn === 'projekt_archivieren') {
@@ -748,6 +752,7 @@ const demo = {
   },
   async list(table, filter = {}) {
     if (DEMO_GUEST && table === 'verkauf') return [];
+    if (DEMO_LESER) return table === 'persons' ? state().persons.slice(0, DEMO_LESER_KONTAKTE).map(copy) : [];
     return state()[table]
       .filter((r) => Object.entries(filter).every(([k, v]) => r[k] === v))
       .filter((r) => !(DEMO_GUEST && table === 'card_events' && String(r.kind).startsWith('verkauf')))
