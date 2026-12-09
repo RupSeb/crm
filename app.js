@@ -3935,7 +3935,7 @@ function CardSheet({ id, query }) {
   // Bei einem bestehenden Deal steht hier nur der Titel beim Tippen, alles andere kommt direkt aus dem Deal.
   // Bei einem neuen Deal sammelt form alle Angaben bis „Anlegen“.
   const [form, setForm] = useState(() => {
-    if (card) return { title: card.title };
+    if (card) return { title: card.title, beschreibung: card.beschreibung || '' };
     const aktiv = (id) => projects.find((p) => p.id === Number(id))?.id;
     const pid = aktiv(query.get('projekt')) || aktiv(ls.get('crm-project')) || projects[0]?.id;
     const person = idx.person.get(Number(query.get('kontakt')));
@@ -3949,6 +3949,7 @@ function CardSheet({ id, query }) {
       priority: null,
       assignees: [],
       labels: [],
+      beschreibung: '',
     };
   });
   const [busy, setBusy] = useState(false);
@@ -3964,6 +3965,7 @@ function CardSheet({ id, query }) {
   const [aktNeu, setAktNeu] = useState(0);
   const [mehr, setMehr] = useState(30);
   const titleRef = useRef(null);
+  const beschreibungRef = useRef(null);
   // Angefangene Notiz, damit Schließen nachfragt statt sie zu verlieren
   const noteRef = useRef(null);
   const cf = useCardFiles(card);
@@ -4002,6 +4004,9 @@ function CardSheet({ id, query }) {
   useEffect(() => {
     if (card && document.activeElement !== titleRef.current) setForm((f) => ({ ...f, title: card.title }));
   }, [card?.title]);
+  useEffect(() => {
+    if (card && document.activeElement !== beschreibungRef.current) setForm((f) => ({ ...f, beschreibung: card.beschreibung || '' }));
+  }, [card?.beschreibung]);
   useEffect(() => {
     if (!card) return;
     setWertIn(wertText(vk?.wert));
@@ -4158,10 +4163,18 @@ function CardSheet({ id, query }) {
     set('title', t);
     aendern({ title: t }, tr('Titel geändert.'));
   }
+  // Beschreibung (v94, 49_deal_beschreibung.sql): wie der Titel beim Verlassen des Felds gespeichert, leer löscht sie
+  function saveBeschreibung() {
+    if (!card || isGuest) return;
+    const b = (form.beschreibung || '').trim();
+    if (b === (card.beschreibung || '')) return;
+    aendern({ beschreibung: b || null }, b ? tr('Beschreibung geändert.') : tr('Beschreibung entfernt.'));
+  }
   // Was noch im Feld steht, sichern (beim Schließen und vor dem Wechsel auf eine andere Seite)
   function flush() {
     if (!card) return;
     saveTitle();
+    saveBeschreibung();
     if (vkDirty) saveVk(card.id).catch(() => {});
   }
   // Neuer Deal: anlegen mit Wert, vorher die Dublettenprüfung (v83). Ergebnis: der Deal oder null.
@@ -4171,7 +4184,7 @@ function CardSheet({ id, query }) {
     if ((await actions.dealPruefen({ title, person_id: form.person_id })) !== 'create') return null;
     setBusy(true);
     try {
-      const saved = await actions.save('cards', { ...form, title });
+      const saved = await actions.save('cards', { ...form, title, beschreibung: form.beschreibung.trim() || null });
       await saveVk(saved.id);
       return saved;
     } catch { return null; /* Meldung kommt über fail */ } finally { setBusy(false); }
@@ -4188,6 +4201,22 @@ function CardSheet({ id, query }) {
     flush();
     if (noteRef.current?.pending() && !(await noteRef.current.save())) return;
     actions.notify(tr('Alles gespeichert.'));
+  }
+  // „Speichern und schließen“ (v94): sichert alles, auch eine angefangene Notiz, und schließt ohne Rückfrage.
+  // Ein neuer Deal wird angelegt und das Fenster geht zu, mit „Rückgängig“ in der Meldung.
+  async function fertig() {
+    if (isNew) {
+      const saved = await persist();
+      if (!saved) return;
+      close();
+      actions.notify(tr('„{title}“ in {name} angelegt.', { title: saved.title, name: idx.project.get(saved.project_id)?.name || '' }),
+        () => actions.remove('cards', saved.id));
+      return;
+    }
+    document.activeElement?.blur?.();
+    flush();
+    if (noteRef.current?.pending() && !(await noteRef.current.save())) return;
+    close();
   }
   const unsaved = () => (isNew ? !!form.title.trim() : !!noteRef.current?.pending());
   // Rückfrage bei Angefangenem (v83, statt confirm). true heißt: weitergehen, weil gespeichert oder verworfen.
@@ -4292,6 +4321,9 @@ function CardSheet({ id, query }) {
     title=${pinned ? tr('Lösen, dann verschwindet der Deal aus der Leiste oben auf dem Board') : tr('Anheften, dann steht der Deal oben auf dem Board. Das siehst nur du.')}>
     <${Icon} n="nadel" /></button>`;
   const schliessen = html`<button type="button" class="icon-btn nur-breit" onClick=${leave} aria-label=${tr('Schließen')} title=${tr('Schließen (Esc)')}><${Icon} n="close" /></button>`;
+  // Statt des X beim bestehenden Deal (v94), damit niemand glaubt, Schließen verwerfe etwas. Am Handy nur das Häkchen.
+  const fertigBtn = html`<button type="button" class="btn primary sm deal-fertig" disabled=${busy || (isNew && !form.title.trim())}
+    onClick=${fertig} title=${tr('Speichern und schließen')} aria-label=${tr('Speichern und schließen')}><${Icon} n="check" /><span class="lang">${tr('Speichern und schließen')}</span></button>`;
   const headActions = card ? html`${pinBtn}
     <button type="button" class="icon-btn nur-breit" onClick=${kopiereLink} aria-label=${tr('Link kopieren')}
       title=${tr('Link auf diesen Deal kopieren, etwa für eine Mail oder Notiz')}><${Icon} n="link" /></button>
@@ -4302,8 +4334,8 @@ function CardSheet({ id, query }) {
         ${!isGuest && html`<button type="button" class="klapp-i" onClick=${() => { zu(); archive(); }}><${Icon} n="archiv" />${card.archived ? tr('Wiederherstellen') : tr('Archivieren')}</button>`}
         <p class="klapp-meta">${tr('Angelegt')} ${fullDate(card.created_at)}<br />${tr('Zuletzt geändert')} ${relDate(card.updated_at)}</p>`}
     <//>
-    ${schliessen}`
-    : html`<button type="button" class="btn primary sm" disabled=${busy || !form.title.trim()} onClick=${anlegen}>${tr('Anlegen')}</button>${schliessen}`;
+    ${fertigBtn}`
+    : html`${fertigBtn}${schliessen}`;
 
   // ---- Dringlichkeit und Wert als Chips ----
   const prioChip = html`<${Klapp} cls=${'chip pill' + (cur.priority ? '' : ' leer')} titel=${tr('Dringlichkeit')}
@@ -4370,6 +4402,13 @@ function CardSheet({ id, query }) {
       : html`<button type="button" class="btn" disabled title=${tr('Am Kontakt steht keine Mailadresse.')}><${Icon} n="mail" />${tr('Mail')}</button>`}
     <button type="button" class="btn primary" onClick=${notizSchreiben}><${Icon} n="edit" />${tr('Notiz')}</button>
   </div>`;
+  // Beschreibung über den Reitern (v94): worum es bei dem Deal allgemein geht. Gäste lesen sie nur, leer sehen sie nichts.
+  const beschreibungFeld = isGuest && !isNew
+    ? (card.beschreibung && html`<section class="deal-beschreibung"><h3>${tr('Beschreibung')}</h3><p class="beschreibung-text">${card.beschreibung}</p></section>`)
+    : html`<section class="deal-beschreibung"><label for="deal-beschreibung">${tr('Beschreibung')}</label>
+      <textarea id="deal-beschreibung" ref=${beschreibungRef} rows="2" value=${form.beschreibung} placeholder=${tr('Worum geht es bei diesem Deal allgemein?')}
+        onInput=${(e) => set('beschreibung', e.target.value)} onBlur=${saveBeschreibung}
+        onKeyDown=${(e) => { if (e.key === 'Escape' && card) { e.stopPropagation(); set('beschreibung', card.beschreibung || ''); setTimeout(() => e.target.blur()); } }}></textarea></section>`;
   const eigenschaften = html`<dl class="eig">
     ${isGuest && !isNew
     ? zeile('person', tr('Kontakt'), (person || org) ? html`<span class="ell">${[person?.name, org?.name].filter(Boolean).join(' · ')}</span>${kontaktKnoepfe}`
@@ -4460,9 +4499,11 @@ function CardSheet({ id, query }) {
       <div class="deal-pills">${prioChip}${wertChip}</div>
     </div>
     ${eigenschaften}
+    ${beschreibungFeld}
     ${isNew ? html`<div class="deal-neu-fuss">
         <p class="muted small"><${Icon} n="clip" /> ${tr('Notizen, Aktivitäten und Dateien kannst du ergänzen, sobald der Deal angelegt ist.')}</p>
-        <div class="form-actions"><button type="button" class="btn primary" disabled=${busy || !form.title.trim()} onClick=${anlegen}>${tr('Anlegen')}</button></div>
+        <div class="form-actions"><button type="button" class="btn primary" disabled=${busy || !form.title.trim()} onClick=${fertig}>${tr('Speichern und schließen')}</button>
+          <button type="button" class="btn" disabled=${busy || !form.title.trim()} onClick=${anlegen}>${tr('Anlegen und weiter bearbeiten')}</button></div>
       </div>`
     : html`<div class="reiter-block">
       <div class="reiter" role="tablist" aria-label=${tr('Bereiche')}>${REITER.map(([k, l, n]) => html`<button type="button" key=${k} role="tab"

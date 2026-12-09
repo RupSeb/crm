@@ -1884,6 +1884,12 @@ body { font-variant-numeric: tabular-nums; }
 .chip.ort-chip .ort-spalte { flex: none; }
 .sheet-head .head-action { gap: 2px; }
 .sheet-head .head-action .btn.primary { margin-right: 4px; }
+/* Speichern und schließen (v94): am Handy nur das Häkchen, sonst verdrängt der Knopf den Pipeline-Namen */
+.deal-fertig { white-space: nowrap; }
+@media (max-width: 760px) {
+  .deal-fertig .lang { display: none; }
+  .deal-fertig { width: 34px; padding: 0; justify-content: center; }
+}
 .pin-btn.on { color: var(--accent); }
 @media (min-width: 761px) {
   .sheet.seite .sheet-zurueck { display: none; }
@@ -1904,6 +1910,17 @@ body { font-variant-numeric: tabular-nums; }
 textarea.deal-titel:hover { background: var(--hover); }
 textarea.deal-titel:focus { outline: 0; background: var(--surface); border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 textarea.deal-titel::placeholder { color: var(--muted); opacity: 0.7; }
+/* Beschreibung am Deal (v94) zwischen den Angaben und den Reitern */
+.deal-beschreibung { display: flex; flex-direction: column; gap: 6px; }
+.deal-beschreibung > label, .deal-beschreibung > h3 { margin: 0; color: var(--muted); font-size: 13px; font-weight: 400; }
+.deal-beschreibung textarea {
+  display: block; padding: 8px 10px; width: 100%; min-height: 3.6em; max-height: 45vh;
+  field-sizing: content; resize: vertical; border: 1px solid transparent; border-radius: 8px; background: var(--hover);
+  font: 400 14px/1.5 var(--font); color: var(--text);
+}
+.deal-beschreibung textarea:focus { outline: 0; background: var(--surface); border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.deal-beschreibung textarea::placeholder { color: var(--muted); opacity: 0.8; }
+.beschreibung-text { margin: 0; font-size: 14px; line-height: 1.5; white-space: pre-wrap; text-wrap: pretty; }
 h2.deal-titel { padding-left: 0; margin-left: 0; width: 100%; }
 .deal-kopf .dupe-hint { margin: 0; }
 .deal-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
