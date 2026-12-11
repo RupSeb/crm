@@ -231,6 +231,7 @@ const remote = {
     let q = c.from('emails').select(columns).order('sent_at', { ascending: false }).order('id', { ascending: false }).limit(limit);
     if (mailbox) q = q.eq('mailbox', mailbox);
     if (view === 'inbox') q = q.eq('in_inbox', true);
+    if (view === 'ungelesen') q = q.eq('in_inbox', true).eq('direction', 'in').eq('ungelesen', true).is('im_crm_gelesen', null);
     if (view === 'out') q = q.eq('direction', 'out');
     if (before) q = q.lt('sent_at', before);
     const t = text.replace(/[,()*%"\\]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -292,7 +293,7 @@ const remote = {
 // ---------------------------------------------------------------------------
 // Demo
 // ---------------------------------------------------------------------------
-const KEY = 'crm-demo-v13';
+const KEY = 'crm-demo-v14';
 const TABLES = ['projects', 'stages', 'organizations', 'persons', 'cards', 'notes', 'meetings', 'meeting_persons',
   'emails', 'email_persons', 'events', 'event_persons', 'card_shares', 'project_shares', 'card_events', 'card_seen',
   'nachfass_aus', 'nutzer_gesehen', 'nutzer_einstellungen', 'aktivitaeten', 'verkauf',
@@ -353,6 +354,7 @@ function logDemoUpdate(before, after) {
 
 // Postfach-Ansicht einer Mail. Demo-Mails haben keinen Posteingangs-Merker, eingehende gelten dort als im Posteingang.
 export const matchesView = (m, view) => (view === 'inbox' ? (m.in_inbox ?? m.direction === 'in')
+  : view === 'ungelesen' ? (m.in_inbox ?? true) && m.direction === 'in' && !!m.ungelesen && !m.im_crm_gelesen
   : view === 'out' ? m.direction === 'out' : true);
 
 // Demo: dieselben Regeln wie supabase/27_nachfass.sql
@@ -644,7 +646,7 @@ const demo = {
     if (fn === 'mails_ohne_antwort') return demoOhneAntwort(args.p_tage ?? 3);
     if (fn === 'postfach_neu') {
       const g = demoGesehen();
-      return g && !DEMO_GUEST ? state().emails.filter((e) => e.direction === 'in' && (e.in_inbox ?? true)
+      return g && !DEMO_GUEST ? state().emails.filter((e) => e.direction === 'in' && (e.in_inbox ?? true) && e.ungelesen && !e.im_crm_gelesen
         && t(e.created_at) > t(g.at) && t(e.sent_at) > t(g.at) - 864e5).length : 0;
     }
     if (fn === 'postfach_gesehen') {

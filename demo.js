@@ -41,7 +41,7 @@ export function demoSeed() {
     s.persons.push(p);
     return p;
   };
-  const anna = person('Anna Beispiel', musterfirma, { emails: ['anna.beispiel@example.org'], phones: ['+49 151 00000001'], updated_at: ago(0, 3) });
+  const anna = person('Anna Beispiel', musterfirma, { emails: ['anna.beispiel@example.org'], phones: ['+49 151 00000001', '+49 30 0000001 DW 12'], updated_at: ago(0, 3) });
   const ben = person('Ben Muster', handel, { phones: ['+49 89 0000002'], labels: ['Kunde'] });
   const clara = person('Clara Probe', kanzlei, { emails: ['clara@example.com'] });
   const david = person('David Test', partner, { emails: ['d.test@example.net'], phones: ['+49 170 0000004'], updated_at: ago(1) });
@@ -155,11 +155,11 @@ export function demoSeed() {
     s.email_persons.push({ id: id(), email_id: m.id, person_id: p.id });
   };
   mail(anna, 'in', 'Nutzerzahlen Oktober', 0, 'Hallo Alex,\n\nanbei wie besprochen die Nutzerzahlen der letzten Monate.\n\nViele Grüße\nAnna Beispiel',
-    { attachments: ['Nutzerzahlen_2026.xlsx', 'Angebot Kundenportal.pdf'] });
+    { attachments: ['Nutzerzahlen_2026.xlsx', 'Angebot Kundenportal.pdf'], ungelesen: true });
   mail(anna, 'out', 'Angebot Kundenportal', 1, 'Hallo Frau Beispiel,\n\ndas Angebot kommt bis Freitag.\n\nBeste Grüße\nAlex Demo\n\nAm 29.10.2026 um 10:12 schrieb Anna Beispiel:\n> Wann können wir mit dem Angebot rechnen?');
   // Follow-up-Status: Clara hat auf die wartende Aufgabe geantwortet, David und eine Anfrage ohne Kontakt noch nicht
   mail(clara, 'out', 'Mietvertrag Entwurf', 6, 'Hallo Frau Probe,\n\nanbei der Entwurf. Passt das so?\n\nBeste Grüße\nAlex Demo');
-  mail(clara, 'in', 'Re: Mietvertrag Entwurf', 1, 'Hallo Alex,\n\nzwei kleine Änderungen in Paragraf 3, sonst passt es.\n\nViele Grüße\nClara Probe');
+  mail(clara, 'in', 'Re: Mietvertrag Entwurf', 1, 'Hallo Alex,\n\nzwei kleine Änderungen in Paragraf 3, sonst passt es.\n\nViele Grüße\nClara Probe', { ungelesen: true });
   mail(david, 'out', 'Entwurf Rahmenvertrag', 5, 'Hallo David,\n\nwie besprochen der Entwurf. Gib gern bis Freitag Bescheid.\n\nBeste Grüße\nAlex',
     { gmail_id: 'demo-verfolgt-1' });
   // Mail-Verfolgung (39_mail_spur.sql): diese Mail wurde verfolgt, zweimal geöffnet, ein Klick

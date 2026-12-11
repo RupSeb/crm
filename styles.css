@@ -2050,3 +2050,19 @@ h2.deal-titel { padding-left: 0; margin-left: 0; width: 100%; }
   /* Beim Tippen verdeckt die Leiste sonst das Feld über der Tastatur */
   .sheet:has(.deal-innen textarea:focus, .deal-innen input:focus) .deal-leiste { display: none; }
 }
+
+/* Anrufen direkt aus einer Anruf-Aktivität (v95): Telefon rechts in der Zeile, bei mehreren Nummern eine kleine Auswahl */
+.akt-call { flex: none; color: var(--ok); }
+.akt-call:hover { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
+.todo > .akt-call, .todo > .akt-call-menu { margin-left: auto; }
+.akt-call-menu { position: relative; flex: none; }
+.akt-call-menu > summary { list-style: none; }
+.akt-call-menu > summary::-webkit-details-marker { display: none; }
+.akt-call-menu[open] > summary { background: color-mix(in srgb, var(--ok) 16%, transparent); }
+.akt-call-list {
+  position: absolute; right: 0; top: calc(100% + 4px); z-index: 40; min-width: 220px; max-width: min(300px, 86vw); padding: 4px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow-lg);
+}
+.akt-call-item { display: flex; flex-direction: column; gap: 1px; padding: 7px 10px; border-radius: 7px; color: var(--text); text-decoration: none; font-size: 13.5px; }
+.akt-call-item:hover, .akt-call-item:focus-visible { background: var(--hover); }
+.akt-call-item .nr { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }

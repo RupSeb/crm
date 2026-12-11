@@ -71,7 +71,7 @@ addEventListener('click', (e) => {
 
 // Anruf mit dem Handy (v84, wie im beQ CRM): Ein Klick auf eine Nummer merkt sich den Anruf. Verlässt man die App
 // (Telefon-App) und kommt nach mindestens 3 Sekunden zurück, fragt sie „Anruf eintragen?“ (AnrufNachfrage in Main).
-// Gemerkt wird höchstens 3 Stunden, auch über ein Neuladen hinweg (sessionStorage).
+// Gemerkt wird höchstens 3 Stunden, auch über ein Neuladen hinweg (sessionStorage). data-akt: gewählt aus einer Anruf-Aktivität (v95).
 const ANRUF_KEY = 'crm-anruf';
 const ANRUF_MAX = 3 * 3600e3;
 let offenerAnruf = (() => {
@@ -88,7 +88,7 @@ addEventListener('click', (e) => {
   const a = e.target.closest?.('a[href^="tel:"]');
   if (!a || e.defaultPrevented) return;
   merkeAnruf({ nummer: a.getAttribute('href').slice(4), personId: Number(a.dataset.person) || null,
-    cardId: Number(a.dataset.card) || null, at: Date.now(), weg: false });
+    cardId: Number(a.dataset.card) || null, aktId: Number(a.dataset.akt) || null, at: Date.now(), weg: false });
 }, true);
 const anrufWeg = () => { if (offenerAnruf && !offenerAnruf.weg) merkeAnruf({ ...offenerAnruf, weg: true }); };
 addEventListener('blur', anrufWeg);
@@ -757,7 +757,7 @@ function Main({ session }) {
   const fail = useCallback((e) => { console.error(e); setToast({ text: friendly(e) }); }, []);
   useEffect(() => {
     if (!toast) return undefined;
-    const t = setTimeout(() => setToast(null), 5000);
+    const t = setTimeout(() => setToast(null), toast.label ? 9000 : 5000);
     return () => clearTimeout(t);
   }, [toast]);
 
@@ -1109,6 +1109,8 @@ function Main({ session }) {
 
   // „Anruf eintragen?“ (v84): nach einem Anruf mit dem Handy, sobald die App wieder vorne ist. Ziel ist der Deal,
   // von dem aus angerufen wurde, sonst der einzige offene Deal des Kontakts, sonst der Kontakt selbst.
+  // Seit v95 hakt das Ergebnis einen geplanten Anruf ab: den, von dem aus gewählt wurde, sonst den einzigen heute oder
+  // früher fälligen offenen Anruf am Deal bzw. Kontakt. Bei „Nicht erreicht“ und „Mailbox“ bietet die App morgen an.
   useEffect(() => {
     if (!data) return undefined;
     const frag = async () => {
@@ -1128,26 +1130,46 @@ function Main({ session }) {
         const offen = d.cards.filter((c) => c.person_id === person.id && !c.archived && !erledigt.has(c.stage_id));
         if (offen.length === 1) [card] = offen;
       }
-      if (!card && !person) return;
+      const offeneAnrufe = (d.aktivitaeten || []).filter((x) => x.art === 'anruf' && !x.erledigt_at);
+      let plan = a.aktId ? offeneAnrufe.find((x) => x.id === a.aktId) || null : null;
+      if (!plan && (card || person)) {
+        const passend = offeneAnrufe.filter((x) => x.faellig <= todayStr()
+          && (card ? x.card_id === card.id : !x.card_id && x.person_id === person.id));
+        if (passend.length === 1) [plan] = passend;
+      }
+      if (!card && plan?.card_id) card = d.cards.find((c) => c.id === plan.card_id) || null;
+      if (!card && !person && !plan) return;
       const zeit = new Date(a.at);
       const zwei = (n) => String(n).padStart(2, '0');
       const v = await actions.ask({
         title: tr('Anruf eintragen?'),
-        text: `${tr('{name}, {zeit} Uhr.', { name: person?.name || a.nummer, zeit: `${zwei(zeit.getHours())}:${zwei(zeit.getMinutes())}` })} ${card
-          ? tr('Kommt als erledigter Anruf an den Deal „{title}“.', { title: card.title }) : tr('Kommt als erledigter Anruf an den Kontakt.')}`,
+        text: `${tr('{name}, {zeit} Uhr.', { name: person?.name || a.nummer, zeit: `${zwei(zeit.getHours())}:${zwei(zeit.getMinutes())}` })} ${plan
+          ? tr('Das Ergebnis hakt den geplanten Anruf „{0}“ ab.', { 0: aktName(plan) }) : card
+            ? tr('Kommt als erledigter Anruf an den Deal „{title}“.', { title: card.title }) : tr('Kommt als erledigter Anruf an den Kontakt.')}`,
         body: (done) => html`<div class="ask-choices" role="group" aria-label=${tr('Ergebnis des Anrufs')}>${ANRUF_ERGEBNIS.map(([k, l]) => html`<button
           type="button" key=${k} class=${'btn' + (k === 'erreicht' ? ' primary' : '')} onClick=${() => done(k)}>${l}</button>`)}</div>`,
         buttons: [{ label: tr('Nicht eintragen'), value: 'cancel', kind: 'ghost' }],
       });
       if (!ANRUF_ERGEBNIS.some(([k]) => k === v)) return;
+      const ziel = plan ? { card_id: plan.card_id, person_id: plan.person_id, org_id: plan.org_id, titel: plan.titel }
+        : { card_id: card?.id ?? null, person_id: card ? null : person.id, org_id: card ? null : person.org_id ?? null, titel: null };
+      const abhaken = { erledigt_at: new Date().toISOString(), erledigt_von: (session?.user?.email || '').toLowerCase(), ergebnis: v };
       try {
-        await actions.aktAnlegen({
-          card_id: card?.id ?? null, person_id: card ? null : person.id, org_id: card ? null : person.org_id ?? null,
-          art: 'anruf', faellig: `${zeit.getFullYear()}-${zwei(zeit.getMonth() + 1)}-${zwei(zeit.getDate())}`,
-          uhrzeit: `${zwei(zeit.getHours())}:${zwei(zeit.getMinutes())}`, erledigt_at: new Date().toISOString(),
-          erledigt_von: (session?.user?.email || '').toLowerCase(), ergebnis: v,
-        });
-        setToast({ text: tr('Anruf eingetragen: {0}.', { 0: ANRUF_ERGEBNIS.find(([k]) => k === v)[1] }) });
+        if (plan) {
+          if (!(await actions.aktAendern(plan, abhaken))) return;
+        } else {
+          await actions.aktAnlegen({
+            ...ziel, art: 'anruf', faellig: `${zeit.getFullYear()}-${zwei(zeit.getMonth() + 1)}-${zwei(zeit.getDate())}`,
+            uhrzeit: `${zwei(zeit.getHours())}:${zwei(zeit.getMinutes())}`, ...abhaken,
+          });
+        }
+        const text = tr('Anruf eingetragen: {0}.', { 0: ANRUF_ERGEBNIS.find(([k]) => k === v)[1] });
+        if (v === 'erreicht') {
+          setToast({ text, undo: plan ? () => actions.aktAendern(plan, { erledigt_at: null, erledigt_von: null, ergebnis: null }) : undefined });
+        } else {
+          setToast({ text, label: tr('Morgen wieder anrufen'), undo: () => actions.aktAnlegen({ ...ziel, art: 'anruf', faellig: addDays(todayStr(), 1) })
+            .then(() => setToast({ text: tr('Neuer Anruf für morgen geplant.') })).catch(() => {}) });
+        }
       } catch { /* Meldung kommt über fail */ }
     };
     addEventListener('focus', frag);
@@ -1458,7 +1480,7 @@ function Main({ session }) {
       ${ask && html`<${AskDialog} key=${ask.title} ask=${ask} done=${(v) => { setAsk(null); ask.res(v); }} />`}
       ${toast && html`<div class="toast" role="alert" onClick=${() => setToast(null)}>
         <span>${toast.text}</span>
-        ${toast.undo && html`<button class="toast-undo" onClick=${() => { toast.undo(); setToast(null); }}>${tr('Rückgängig')}</button>`}
+        ${toast.undo && html`<button class="toast-undo" onClick=${() => { toast.undo(); setToast(null); }}>${toast.label || tr('Rückgängig')}</button>`}
       </div>`}
     </div>
   <//>`;
@@ -2592,6 +2614,40 @@ function telHref(ph) {
 const RowCall = ({ phone, name, personId }) => (telHref(phone) ? html`<a class="icon-btn row-call" href=${telHref(phone)} data-person=${personId || ''}
   title=${`${name} anrufen: ${phone}`} aria-label=${`${name} anrufen`}><${Icon} n="phone" /></a>` : null);
 
+// Anrufen direkt aus einer offenen Anruf-Aktivität (v95). Gewählt wird der Kontakt der Aktivität, sonst der Kontakt des
+// Deals, sonst die Kontakte der Firma. Mehrere Nummern klappen als kleine Auswahl auf. Nach dem Gespräch fragt die App wie
+// sonst „Anruf eintragen?“ und hakt dabei genau diese Aktivität mit dem Ergebnis ab (data-akt).
+function aktNummern(a, idx, persons) {
+  const card = a.card_id ? idx.card.get(a.card_id) : null;
+  const p = idx.person.get(a.person_id || card?.person_id);
+  const mit = (x) => (x?.phones || []).filter((ph) => telHref(ph)).map((nummer) => ({ person: x, nummer }));
+  const orgId = a.org_id || card?.org_id || p?.org_id;
+  if (mit(p).length || !orgId) return mit(p);
+  return persons.filter((x) => x.org_id === orgId).sort(byName).flatMap(mit).slice(0, 8);
+}
+function AktAnruf({ akt }) {
+  const { idx, persons } = useApp();
+  const ref = useRef(null);
+  useEffect(() => {
+    const zu = (e) => { if (ref.current?.open && !ref.current.contains(e.target)) ref.current.open = false; };
+    document.addEventListener('click', zu);
+    return () => document.removeEventListener('click', zu);
+  }, []);
+  if (akt?.art !== 'anruf' || akt.erledigt_at) return null;
+  const nummern = aktNummern(akt, idx, persons);
+  if (!nummern.length) return null;
+  const halt = (e) => e.stopPropagation();
+  const link = ({ person, nummer }, inhalt, cls) => html`<a key=${person.id + nummer} class=${cls} href=${telHref(nummer)}
+    data-person=${person.id} data-card=${akt.card_id || ''} data-akt=${akt.id} onKeyDown=${halt}
+    onClick=${(e) => { e.stopPropagation(); if (ref.current) ref.current.open = false; }}
+    title=${tr('{0} anrufen: {1}', { 0: person.name, 1: nummer })} aria-label=${tr('{0} anrufen', { 0: person.name })}>${inhalt}</a>`;
+  if (nummern.length === 1) return link(nummern[0], html`<${Icon} n="phone" />`, 'icon-btn akt-call');
+  return html`<details class="akt-call-menu" ref=${ref} onClick=${halt} onKeyDown=${halt}>
+    <summary class="icon-btn akt-call" title=${tr('Anrufen')} aria-label=${tr('Anrufen')}><${Icon} n="phone" /></summary>
+    <div class="akt-call-list">${nummern.map((x) => link(x, html`<span class="ell">${x.person.name}</span><span class="nr">${x.nummer}</span>`, 'akt-call-item'))}</div>
+  </details>`;
+}
+
 function ContactActions({ phones = [], emails = [], website, personId }) {
   const kannSenden = useKannSenden();
   if (!phones.length && !emails.length && !website) return null;
@@ -2721,6 +2777,7 @@ function AktRow({ akt }) {
       <div class="todo-later" role="group" aria-label=${tr('Verschieben')}><span>${tr('Wieder in')}</span>
         ${FOLLOW_STEPS.map(([d, l]) => html`<button type="button" key=${d} onClick=${(e) => later(e, d)}>${l}</button>`)}</div>
     </div>
+    <${AktAnruf} akt=${akt} />
   </div>`;
 }
 
@@ -3007,6 +3064,8 @@ function TodoRow({ card, waiting, follow, noProject, answer }) {
   }
   // In den Wiedervorlagen hakt der Kreis die nächste Aktivität ab, sonst (und in „Zu erledigen“) den Deal
   const akt = follow ? idx.nextAkt(card.id) : null;
+  // Ist der nächste Schritt ein Anruf, wählt das Telefon rechts direkt (v95)
+  const naechste = idx.nextAkt(card.id);
 
   async function complete(e) {
     e.stopPropagation();
@@ -3033,6 +3092,7 @@ function TodoRow({ card, waiting, follow, noProject, answer }) {
         ${FOLLOW_STEPS.map(([d, l]) => html`<button type="button" key=${d} onClick=${(e) => later(e, d)}>${l}</button>`)}
       </div>`}
     </div>
+    <${AktAnruf} akt=${naechste} />
   </div>`;
 }
 
@@ -4458,6 +4518,7 @@ function CardSheet({ id, query }) {
     return zl(AKT[a.art]?.icon || 'bell', 'o' + a.id, html`<div class="zl-zeile">
         <button type="button" class="zl-text zl-link" onClick=${() => zuReiter('akt')} title=${tr('Ändern')}><b>${aktName(a)}</b>
           <span class=${'akt-when ' + (di?.cls || '')}>${di?.label}${aktZeit(a) ? ` ${aktZeit(a)}` : ''}</span></button>
+        <${AktAnruf} akt=${a} />
         <button type="button" class="check" onClick=${() => actions.aktErledigt(a)} title=${tr('Erledigt')} aria-label=${tr('{0} erledigt', { 0: aktName(a) })}><${Icon} n="check" /></button>
       </div>`, 'geplant');
   })}
@@ -4619,6 +4680,7 @@ function AktivitaetenPanel({ list, neu, mitDeal = false, cls = '', oeffnen = 0, 
           <span class="akt-title">${aktName(a)}</span>
           <span class=${'akt-when ' + (di?.cls || '')}>${di?.label}${aktZeit(a) ? ` ${aktZeit(a)}` : ''}</span>
         </button>
+        <${AktAnruf} akt=${a} />
         ${bezug(a)}
       </div>`;
   })}
@@ -6046,7 +6108,7 @@ function MeetingsPanel({ ids }) {
 // ---------------------------------------------------------------------------
 // E-Mails (kommen über tools/mail_abgleich.py aus den Postfächern)
 // ---------------------------------------------------------------------------
-const EMAIL_COLUMNS = 'id,thread_id,mailbox,gmail_id,direction,from_email,from_name,to_emails,cc_emails,subject,snippet,sent_at,attachments,created_at';
+const EMAIL_COLUMNS = 'id,thread_id,mailbox,gmail_id,direction,from_email,from_name,to_emails,cc_emails,subject,snippet,sent_at,attachments,created_at,ungelesen,im_crm_gelesen';
 
 // Datum wie in Gmail: heute die Uhrzeit, in diesem Jahr Tag und Monat, sonst das ganze Datum
 function mailDate(iso) {
@@ -6137,7 +6199,7 @@ const MAIL_PAGE = 50;
 // „Ohne Antwort“ (27_nachfass.sql): meine Mail ist die letzte im Verlauf, älter als 3 Tage, keiner der Empfänger
 // hat seitdem geschrieben, in keinem Postfach. Wie der Follow-up-Status im Posteingang von Pipedrive.
 const NACHFASS_TAGE = 3;
-const MAIL_VIEWS = [['inbox', tr('Posteingang')], ['out', tr('Gesendet')], ['offen', tr('Ohne Antwort')], ['', tr('Alle')]];
+const MAIL_VIEWS = [['inbox', tr('Posteingang')], ['ungelesen', tr('Ungelesen')], ['out', tr('Gesendet')], ['offen', tr('Ohne Antwort')], ['', tr('Alle')]];
 const mailMatches = (m, t) => !t || ['subject', 'from_name', 'from_email', 'snippet'].some((f) => String(m[f] || '').toLowerCase().includes(t))
   || (m.to_emails || []).some((a) => a.toLowerCase().includes(t));
 
@@ -6154,7 +6216,7 @@ function MailboxPage() {
   const [people, setPeople] = useState(new Map());
   const [offen, setOffen] = useState(null);
   const [aus, setAus] = useState(new Set());
-  // Was seit dem vorigen Öffnen des Postfachs ankam, ist hervorgehoben. Beim ersten Öffnen überhaupt ist nichts neu.
+  // Fett ist, was in Gmail und im CRM noch ungelesen ist (50_mail_ungelesen.sql, v95). seenBefore: voriges Öffnen des Postfachs.
   const [seenBefore, setSeenBefore] = useState(undefined);
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -6171,10 +6233,9 @@ function MailboxPage() {
     actions.setPostfachNeu(0);
     setReloadKey((k) => k + 1);
   }, [neu]);
-  const isNew = (m) => !!seenBefore && m.direction === 'in' && ts(m.created_at) > seenBefore;
 
   // Für die Zähler je Postfach nur die kleinen Spalten aller Mails
-  useEffect(() => { db.list('emails', {}, 'mailbox,direction,in_inbox').then(setAll).catch(actions.fail); }, [reloadKey]);
+  useEffect(() => { db.list('emails', {}, 'mailbox,direction,in_inbox,ungelesen,im_crm_gelesen').then(setAll).catch(actions.fail); }, [reloadKey]);
   // Ohne Antwort: kommt als Ganzes, gefiltert wird hier
   useEffect(() => {
     if (view !== 'offen') return;
@@ -6257,7 +6318,7 @@ function MailboxPage() {
   const total = boxes.reduce((s, [, n]) => s + n, 0);
   const empty = text || box ? tr('Keine passenden Mails.')
     : view === 'offen' ? tr('Keine offenen Mails. Alles, was du vor mehr als {NACHFASS_TAGE} Tagen geschrieben hast, hat eine Antwort bekommen oder ist ausgeblendet.', { NACHFASS_TAGE })
-      : view === 'inbox' ? tr('Der Posteingang ist leer.') : tr('Noch keine Mails. Sie kommen über den Abgleich aus den angebundenen Postfächern.');
+      : view === 'inbox' ? tr('Der Posteingang ist leer.') : view === 'ungelesen' ? tr('Alles gelesen.') : tr('Noch keine Mails. Sie kommen über den Abgleich aus den angebundenen Postfächern.');
   return html`<div class="page">
     <${PageHead} title=${tr('Postfach')} count=${!text ? (box ? boxes.find(([b]) => b === box)?.[1] ?? 0 : total) : null}
       action=${html`<a class="btn primary" href="#/mail/neu"><${Icon} n="mail" />${tr('Neue Mail')}</a>`} />
@@ -6269,13 +6330,14 @@ function MailboxPage() {
       </div>
     </div>
     ${boxes.length > 1 && html`<${LabelFilter} labels=${boxes} value=${box} onChange=${setBox} />`}
-    ${view === 'inbox' && html`<p class="muted small">${tr('Was in Gmail noch im Posteingang liegt. Archivierte und in Ordner verschobene Mails stehen unter „Alle“.')}</p>`}
+    ${view === 'inbox' && html`<p class="muted small">${tr('Was in Gmail noch im Posteingang liegt. Fett sind Mails, die du weder in Gmail noch hier gelesen hast. Archivierte und in Ordner verschobene Mails stehen unter „Alle“.')}</p>`}
+    ${view === 'ungelesen' && html`<p class="muted small">${tr('Was in Gmail im Posteingang noch ungelesen ist und du hier noch nicht geöffnet hast. Der Abgleich holt den Stand alle 5 Minuten. Öffnest du hier eine Mail, gilt sie im CRM als gelesen, in Gmail bleibt sie ungelesen.')}</p>`}
     ${view === 'offen' && html`<p class="muted small">${tr('Deine Mails der letzten 60 Tage, die älter als')} ${NACHFASS_TAGE} ${tr('Tage sind und auf die keiner der Empfänger geantwortet hat, egal in welches Postfach. „Braucht keine Antwort“ blendet eine Mail aus, bis du im selben Verlauf wieder schreibst.')}</p>`}
     ${list === null ? html`<p class="muted pad">${tr('Lädt …')}</p>`
     : list.length === 0 ? html`<p class="muted pad">${empty}</p>`
     : html`<section class="notes mails postfach">
         ${list.map((m) => html`<${EmailItem} key=${m.id} mail=${m} people=${people.get(m.id)} showBox=${!box && boxes.length > 1}
-          isNew=${isNew(m)} offen=${view === 'offen' ? { onAus: () => keineAntwort(m) } : null} />`)}
+          offen=${view === 'offen' ? { onAus: () => keineAntwort(m) } : null} />`)}
       </section>`}
     ${view !== 'offen' && more && mails?.length > 0 && html`<button class="btn ghost full" disabled=${busy} onClick=${older}>${busy ? tr('Lädt …') : tr('Ältere laden')}</button>`}
   </div>`;
@@ -6308,8 +6370,9 @@ function LinkText({ text }) {
   return teile;
 }
 
-// isNew: seit dem letzten Blick ins Postfach angekommen. offen: in der Ansicht „Ohne Antwort“, mit onAus fürs Ausblenden.
-function EmailItem({ mail: m, people = [], showBox = false, isNew = false, offen = null }) {
+// offen: in der Ansicht „Ohne Antwort“, mit onAus fürs Ausblenden.
+// Ungelesen (fett) ist eine eingehende Mail, die in Gmail ungelesen ist und hier noch nicht geöffnet wurde (v95).
+function EmailItem({ mail: m, people = [], showBox = false, offen = null }) {
   const { actions } = useApp();
   const spur = useMailSpur(m);
   const wartet = offen ? Math.max(1, Math.floor((Date.now() - ts(m.sent_at)) / 864e5)) : 0;
@@ -6319,8 +6382,15 @@ function EmailItem({ mail: m, people = [], showBox = false, isNew = false, offen
   const [body, setBody] = useState(null);
   const [showQuote, setShowQuote] = useState(false);
   const [fileBusy, setFileBusy] = useState(null);
+  const [gelesen, setGelesen] = useState(!!m.im_crm_gelesen);
+  const ungelesen = m.direction === 'in' && !!m.ungelesen && !gelesen;
   async function toggle() {
     setOpen(!open);
+    // Öffnen im CRM gilt hier als gelesen. Gmail erfährt davon nichts (der Abgleich darf dort nur lesen).
+    if (!open && ungelesen) {
+      setGelesen(true);
+      db.update('emails', m.id, { im_crm_gelesen: new Date().toISOString() }).catch(() => {});
+    }
     if (!open && body === null) {
       try { setBody((await db.get('emails', m.id)).body || ''); } catch (e) { actions.fail(e); }
     }
@@ -6361,10 +6431,10 @@ function EmailItem({ mail: m, people = [], showBox = false, isNew = false, offen
       }
     } catch (e) { if (w) w.close(); actions.fail(e); } finally { setFileBusy(null); }
   }
-  return html`<article class=${'mail' + (open ? ' open' : '') + (isNew ? ' neu' : '')}>
+  return html`<article class=${'mail' + (open ? ' open' : '') + (ungelesen ? ' neu' : '')}>
     <div class="mail-row" role="button" tabindex="0" aria-expanded=${open} onClick=${toggle}
       onKeyDown=${(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggle(); } }}>
-      <span class=${'mail-dir ' + (out ? 'out' : 'in')} title=${out ? tr('Gesendet') : isNew ? tr('Neu seit deinem letzten Blick') : tr('Empfangen')}>${out ? '↗' : '↘'}</span>
+      <span class=${'mail-dir ' + (out ? 'out' : 'in')} title=${out ? tr('Gesendet') : ungelesen ? tr('Ungelesen') : tr('Empfangen')}>${out ? '↗' : '↘'}</span>
       <span class="mail-from">${who}</span>
       <span class="mail-line">
         ${offen && html`<span class="mail-wait" title=${tr('So lange wartest du schon auf eine Antwort')}>${tr('seit')} ${wartet === 1 ? tr('1 Tag') : tr('{wartet} Tagen', { wartet })}</span>`}
