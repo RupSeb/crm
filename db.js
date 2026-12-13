@@ -182,6 +182,10 @@ const remote = {
   async mailAnhang(emailId, name, nr) {
     return googleCall('anhang-link', { email_id: emailId, name, nr });
   },
+  // Gmail ändern (52_mail_aendern.sql): papierkorb, zurueck, archiv, posteingang, gelesen, ungelesen
+  async mailAendern(emailId, aktion) {
+    return googleCall('mail-aendern', { email_id: emailId, aktion });
+  },
   async terminAntwort(t) {
     return googleCall('termin-antwort', t);
   },
@@ -298,7 +302,7 @@ const TABLES = ['projects', 'stages', 'organizations', 'persons', 'cards', 'note
   'emails', 'email_persons', 'events', 'event_persons', 'card_shares', 'project_shares', 'card_events', 'card_seen',
   'nachfass_aus', 'nutzer_gesehen', 'nutzer_einstellungen', 'aktivitaeten', 'verkauf',
   'kampagnen', 'kampagne_schritte', 'kampagne_kontakte', 'sperrliste', 'angeheftet', 'kampagne_versand', 'mail_vorlagen', 'meeting_transkripte',
-  'mail_ausschluss'];
+  'mail_ausschluss', 'mail_geloescht'];
 // Zum Ausprobieren der Gast-Ansicht: ?demo&gast in der Adresse
 const DEMO_GUEST = new URLSearchParams(location.search).has('gast');
 // Leser-Ansicht (48_leser.sql): ?demo&leser, bekommt wie in der Datenbank nur seine Kontakte und sonst nichts
@@ -552,7 +556,7 @@ if (DEMO) {
 }
 
 let demoKonten = [
-  { id: 1, address: 'demo@beispiel.de', status: 'ok', fehler: null, letzter_lauf: now(), mails: 2, termine: 5, darf_senden: true, darf_termine: true,
+  { id: 1, address: 'demo@beispiel.de', status: 'ok', fehler: null, letzter_lauf: now(), mails: 2, termine: 5, darf_senden: true, darf_termine: true, darf_aendern: true,
     kalender_an: [], kalender: [
       { id: 'demo@beispiel.de', name: 'demo@beispiel.de', farbe: '#9a9cff', rolle: 'owner', kollege: false },
       { id: 'ben.muster@beispiel.de', name: 'Ben Muster', farbe: '#7fa7c9', rolle: 'reader', kollege: true },
@@ -727,6 +731,8 @@ const demo = {
   async mailAnhang(emailId, name) {
     return { url: URL.createObjectURL(new Blob([`Beispiel für den Anhang ${name} im Demo-Modus.`], { type: 'text/plain' })) };
   },
+  // In der Demo gibt es kein Gmail, die Änderung gilt dort als erledigt
+  async mailAendern() { return { gmail: !DEMO_GUEST }; },
   async terminAntwort(t) {
     const s = state();
     const e = s.events.find((x) => x.calendar_id === t.von && x.event_id === t.event_id);
@@ -873,6 +879,7 @@ const demo = {
       s.verkauf = s.verkauf.filter((x) => x.card_id !== id);
       s.angeheftet = s.angeheftet.filter((x) => x.card_id !== id);
     }
+    if (table === 'emails') { s.email_persons = s.email_persons.filter((l) => l.email_id !== id); unlink('kampagne_kontakte', 'antwort_email_id'); }
     if (table === 'persons') unlink('aktivitaeten', 'person_id');
     if (table === 'organizations') unlink('aktivitaeten', 'org_id');
     if (table === 'persons') {

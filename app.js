@@ -350,6 +350,7 @@ const ICONS = {
   bell: '<path d="M6 16.5V11a6 6 0 0112 0v5.5l1.5 2h-15z"/><path d="M10 21a2.2 2.2 0 004 0"/>',
   users: '<circle cx="9" cy="8.5" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><path d="M15.5 5.3a3.5 3.5 0 010 6.4M18 14.9c2 .8 3.2 2.5 3.5 5.1"/>',
   lines: '<path d="M4 6.5h16M4 12h16M4 17.5h10"/>',
+  spalten: '<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M10 4.5v15M5.5 9h2M5.5 12h2M5.5 15h2"/>',
   pin: '<path d="M12 21.5s7-6.4 7-11.5a7 7 0 10-14 0c0 5.1 7 11.5 7 11.5z"/><circle cx="12" cy="10" r="2.5"/>',
   // Stecknadel zum Anheften (v81), „pin“ oben ist die Ortsmarke
   nadel: '<path d="M8.5 3.5h7"/><path d="M10 3.5l-.6 6L6 13v1.5h12V13l-3.4-3.5-.6-6"/><path d="M12 14.5v6"/>',
@@ -1034,7 +1035,7 @@ function Main({ session }) {
         try { await db.upsert('nutzer_einstellungen', { owner: me, werte }, 'owner'); } catch (e) { fail(e); load(); throw e; }
       },
       // Kurze Meldung unten, optional mit „Rückgängig“
-      notify(text, undo) { setToast({ text, undo }); },
+      notify(text, undo, label) { setToast({ text, undo, label }); },
       async save(table, row) {
         const { id, created_at: _c, updated_at: _u, ...fields } = row;
         try {
@@ -2144,7 +2145,7 @@ function GoogleAccounts() {
     <label class="field"><span>${tr('Link für')} ${link.address}${tr(', 15 Minuten gültig')}${link.kopiert ? tr(', schon kopiert') : ''}</span>
       <input readonly value=${link.url} onFocus=${(e) => e.target.select()} /></label>
     <p class="muted small">${tr('In Chrome ein Inkognito-Fenster öffnen (Strg+Umschalt+N), den Link einfügen, mit diesem Postfach anmelden und zustimmen. Danach kann das Fenster zu, auch wenn es die CRM-Anmeldung zeigt. Hier erscheint das Konto dann von selbst.')}</p>
-    ${link.zweck === 'senden' && html`<p class="muted small">${tr('Bei Google steht dann zusätzlich, dass das CRM in deinem Namen Mails senden und Termine in deinen Kalendern ändern darf. Verschickt wird trotzdem nur, was du hier selbst abschickst. Claude kann nicht senden.')}</p>`}
+    ${link.zweck === 'senden' && html`<p class="muted small">${tr('Bei Google steht dann zusätzlich, dass das CRM in deinem Namen Mails senden, Mails lesen, ändern und löschen sowie Termine in deinen Kalendern ändern darf. Verschickt, gelöscht oder archiviert wird trotzdem nur, was du hier selbst auslöst. Gelöschte Mails landen in Gmail im Papierkorb. Claude kann weder senden noch löschen.')}</p>`}
     ${link.zweck === 'lesen' && html`<p class="muted small">${tr('Danach hat das CRM für dieses Postfach wieder nur Leserechte.')}</p>`}
   </div>`;
   async function syncNow() {
@@ -2161,9 +2162,10 @@ function GoogleAccounts() {
       <div><strong>${k.address}</strong>
         <div class="muted small">${k.status === 'fehler' ? tr('Fehler: {fehler}', { fehler: k.fehler })
           : k.letzter_lauf ? tr('{mails} Mails, {termine} Termine, zuletzt {2}', { mails: k.mails, termine: k.termine, 2: relDate(k.letzter_lauf) }) : tr('Wird gleich zum ersten Mal abgeglichen.')}</div>
-        <div class="muted small">${k.darf_senden && k.darf_termine ? tr('Kann senden und Termine anlegen') : k.darf_senden ? tr('Kann senden') : tr('Nur lesen')}</div></div>
+        <div class="muted small">${k.darf_senden && k.darf_termine && k.darf_aendern ? tr('Kann senden, Termine anlegen und Mails löschen oder archivieren')
+    : k.darf_senden && k.darf_termine ? tr('Kann senden und Termine anlegen') : k.darf_senden ? tr('Kann senden') : tr('Nur lesen')}</div></div>
       <div class="google-acc-actions">
-        ${!(k.darf_senden && k.darf_termine) && html`<button type="button" class="btn xs" disabled=${busy} onClick=${() => incognito(k.address, true, 'senden', k.id)}>${k.darf_senden ? tr('Termine freischalten') : tr('Senden und Termine freischalten')}</button>`}
+        ${!(k.darf_senden && k.darf_termine && k.darf_aendern) && html`<button type="button" class="btn xs" disabled=${busy} onClick=${() => incognito(k.address, true, 'senden', k.id)}>${!k.darf_senden ? tr('Senden, Termine und Löschen freischalten') : !k.darf_termine ? tr('Termine und Löschen freischalten') : tr('Löschen und Archivieren freischalten')}</button>`}
         ${k.darf_senden && html`<button type="button" class="btn ghost xs" disabled=${busy} onClick=${() => incognito(k.address, false, 'lesen', k.id)}>${tr('Nur noch lesen')}</button>`}
         <button type="button" class="btn ghost xs danger" onClick=${() => disconnect(k)}>${tr('Trennen')}</button>
       </div>
@@ -6281,6 +6283,12 @@ function MailboxPage() {
   // Fett ist, was in Gmail und im CRM noch ungelesen ist (50_mail_ungelesen.sql, v95). seenBefore: voriges Öffnen des Postfachs.
   const [seenBefore, setSeenBefore] = useState(undefined);
   const [reloadKey, setReloadKey] = useState(0);
+  // Darstellung (v98): Liste wie bisher oder zwei Spalten mit Lesebereich rechts, nur auf breiten Bildschirmen
+  const [layout, setLayout] = useStored('crm-postfach-layout', 'liste');
+  const breit = useMedia('(min-width: 900px)');
+  const spalten = layout === 'spalten' && breit;
+  const [sel, setSel] = useState(null);
+  const selIdx = useRef(-1);
 
   // Postfach gilt als gesehen, die Zahl in der Navigation geht auf null. Kommen bei offenem Postfach
   // neue Mails dazu (Zahl wird alle 5 Minuten geholt), lädt die Liste neu und die Zahl geht wieder auf null.
@@ -6303,11 +6311,32 @@ function MailboxPage() {
 
   // Für die Zähler je Postfach nur die kleinen Spalten aller Mails
   useEffect(() => { db.list('emails', {}, 'id,mailbox,direction,in_inbox,ungelesen,im_crm_gelesen').then(setAll).catch(actions.fail); }, [reloadKey]);
-  // Hier geöffnet: die Zahl der Ungelesenen geht gleich mit herunter
+  // Geöffnet, archiviert, gelöscht (v98): Zahlen und Liste ziehen gleich nach. Archivierte fallen aus Posteingang und
+  // Ungelesen heraus, „Rückgängig“ lädt neu.
+  const viewRef = useRef(view);
+  viewRef.current = view;
   useEffect(() => {
-    const gelesen = (e) => setAll((a) => a.map((m) => (m.id === e.detail ? { ...m, im_crm_gelesen: new Date().toISOString() } : m)));
-    window.addEventListener('crm-mail-gelesen', gelesen);
-    return () => window.removeEventListener('crm-mail-gelesen', gelesen);
+    const geaendert = (e) => {
+      const { id, fields } = e.detail;
+      const mit = (l) => l && l.map((m) => (m.id === id ? { ...m, ...fields } : m));
+      setAll(mit);
+      setMails((l) => (fields.in_inbox === false && ['inbox', 'ungelesen'].includes(viewRef.current) ? l && l.filter((m) => m.id !== id) : mit(l)));
+    };
+    const entfernt = (e) => {
+      const ohne = (l) => l && l.filter((m) => m.id !== e.detail);
+      setAll(ohne);
+      setMails(ohne);
+      setOffen(ohne);
+    };
+    const da = () => setReloadKey((k) => k + 1);
+    window.addEventListener('crm-mail-geaendert', geaendert);
+    window.addEventListener('crm-mail-weg', entfernt);
+    window.addEventListener('crm-mail-da', da);
+    return () => {
+      window.removeEventListener('crm-mail-geaendert', geaendert);
+      window.removeEventListener('crm-mail-weg', entfernt);
+      window.removeEventListener('crm-mail-da', da);
+    };
   }, []);
   // Ohne Antwort: kommt als Ganzes, gefiltert wird hier
   useEffect(() => {
@@ -6396,6 +6425,27 @@ function MailboxPage() {
 
   const t = text.toLowerCase();
   const list = view === 'offen' ? (offen === null ? null : offenSichtbar.filter((m) => (!box || m.mailbox === box) && mailMatches(m, t))) : mails;
+  // Lesebereich: andere Ansicht oder Suche leert ihn. Fällt die gewählte Mail heraus (gelöscht, archiviert), rückt die nächste nach.
+  useEffect(() => { setSel(null); selIdx.current = -1; }, [view, box, text, layout]);
+  useEffect(() => {
+    if (!list || sel == null || selIdx.current < 0) return;
+    const i = list.findIndex((m) => m.id === sel);
+    if (i >= 0) { selIdx.current = i; return; }
+    const next = list[Math.min(selIdx.current, list.length - 1)];
+    setSel(next ? next.id : null);
+  }, [list, sel]);
+  const waehlen = (id) => { selIdx.current = (list || []).findIndex((m) => m.id === id); setSel(id); };
+  // Pfeiltasten in der linken Spalte
+  function pfeile(e) {
+    if (!list?.length || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+    e.preventDefault();
+    const i = list.findIndex((m) => m.id === sel);
+    const n = list[Math.max(0, Math.min(list.length - 1, i < 0 ? 0 : i + (e.key === 'ArrowDown' ? 1 : -1)))];
+    waehlen(n.id);
+    e.currentTarget.querySelector(`[data-mail="${n.id}"]`)?.focus();
+  }
+  const selMail = spalten && list ? list.find((m) => m.id === sel) : null;
+  const offenFuer = (m) => (view === 'offen' ? { onAus: () => keineAntwort(m) } : null);
   const total = chips.reduce((s, [, n]) => s + n, 0);
   const kopfZahl = box ? chips.find(([b]) => b === box)?.[1] ?? (view === 'offen' ? 0 : ungelesen.get(box) || 0) : total;
   const empty = text || box ? tr('Keine passenden Mails.')
@@ -6410,18 +6460,33 @@ function MailboxPage() {
         ${MAIL_VIEWS.map(([k, l]) => html`<button key=${k}
           class=${'seg-btn' + (view === k ? ' on' : '')} onClick=${() => setView(k)}>${l}</button>`)}
       </div>
+      ${breit && html`<div class="seg small mail-darstellung" role="group" aria-label=${tr('Darstellung')}>
+        <button type="button" class=${'seg-btn' + (!spalten ? ' on' : '')} aria-pressed=${!spalten} onClick=${() => setLayout('liste')}
+          title=${tr('Als Liste')} aria-label=${tr('Als Liste')}><${Icon} n="lines" /></button>
+        <button type="button" class=${'seg-btn' + (spalten ? ' on' : '')} aria-pressed=${spalten} onClick=${() => setLayout('spalten')}
+          title=${tr('Mit Lesebereich rechts')} aria-label=${tr('Mit Lesebereich rechts')}><${Icon} n="spalten" /></button>
+      </div>`}
     </div>
     ${boxes.length > 1 && html`<${LabelFilter} labels=${chips} value=${box} onChange=${setBox} />`}
     ${view === 'inbox' && html`<p class="muted small">${tr('Was in Gmail noch im Posteingang liegt. Fett sind Mails, die du weder in Gmail noch hier gelesen hast, und nur sie zählen die Zahlen an den Postfächern. Archivierte und in Ordner verschobene Mails stehen unter „Alle“.')}</p>`}
-    ${view === 'ungelesen' && html`<p class="muted small">${tr('Was in Gmail im Posteingang noch ungelesen ist und du hier noch nicht geöffnet hast. Der Abgleich holt den Stand alle 5 Minuten. Öffnest du hier eine Mail, gilt sie im CRM als gelesen, in Gmail bleibt sie ungelesen.')}</p>`}
+    ${view === 'ungelesen' && html`<p class="muted small">${tr('Was in Gmail im Posteingang noch ungelesen ist und du hier noch nicht geöffnet hast. Der Abgleich holt den Stand alle 5 Minuten. Öffnest du hier eine Mail, gilt sie als gelesen, in Gmail aber nur, wenn das Postfach in den Einstellungen zum Löschen und Archivieren freigegeben ist.')}</p>`}
     ${view === 'offen' && html`<p class="muted small">${tr('Deine Mails der letzten 60 Tage, die älter als')} ${NACHFASS_TAGE} ${tr('Tage sind und auf die keiner der Empfänger geantwortet hat, egal in welches Postfach. „Braucht keine Antwort“ blendet eine Mail aus, bis du im selben Verlauf wieder schreibst.')}</p>`}
     ${list === null ? html`<p class="muted pad">${tr('Lädt …')}</p>`
     : list.length === 0 ? html`<p class="muted pad">${empty}</p>`
+    : spalten ? html`<div class="mail-split">
+        <div class="mail-spalte" onKeyDown=${pfeile}>
+          ${list.map((m) => html`<${MailKarte} key=${m.id} mail=${m} people=${people.get(m.id)} aktiv=${m.id === sel} onSelect=${waehlen}
+            showBox=${!box && boxes.length > 1} offen=${offenFuer(m)} />`)}
+          ${view !== 'offen' && more && html`<button class="btn ghost full" disabled=${busy} onClick=${older}>${busy ? tr('Lädt …') : tr('Ältere laden')}</button>`}
+        </div>
+        <div class="mail-lese">${selMail ? html`<${MailLese} key=${selMail.id} mail=${selMail} people=${people.get(selMail.id)} offen=${offenFuer(selMail)} />`
+    : html`<div class="mail-lese-leer"><${Icon} n="mail" /><p>${tr('Wähl links eine Mail aus.')}</p></div>`}</div>
+      </div>`
     : html`<section class="notes mails postfach">
         ${list.map((m) => html`<${EmailItem} key=${m.id} mail=${m} people=${people.get(m.id)} showBox=${!box && boxes.length > 1}
-          offen=${view === 'offen' ? { onAus: () => keineAntwort(m) } : null} />`)}
+          offen=${offenFuer(m)} />`)}
       </section>`}
-    ${view !== 'offen' && more && mails?.length > 0 && html`<button class="btn ghost full" disabled=${busy} onClick=${older}>${busy ? tr('Lädt …') : tr('Ältere laden')}</button>`}
+    ${!spalten && view !== 'offen' && more && mails?.length > 0 && html`<button class="btn ghost full" disabled=${busy} onClick=${older}>${busy ? tr('Lädt …') : tr('Ältere laden')}</button>`}
   </div>`;
 }
 
@@ -6460,43 +6525,176 @@ const ausschlussPasst = (eintrag, adresse) => {
   return a === eintrag || '@' + (a.split('@')[1] || '') === eintrag;
 };
 
-function EmailItem({ mail: m, people = [], showBox = false, offen = null }) {
-  const { actions, isGuest, isLeser } = useApp();
+// Mail-Zustand für Liste, aufgeklappte Mail und Lesebereich (v98). Wer eine Mail ändert, meldet das über zwei
+// Ereignisse: crm-mail-geaendert ({ id, fields }) und crm-mail-weg (id). So bleiben alle Stellen gleich, auch wenn
+// dieselbe Mail links in der Liste und rechts im Lesebereich steht.
+const mailGeaendert = (id, fields) => window.dispatchEvent(new CustomEvent('crm-mail-geaendert', { detail: { id, fields } }));
+// Gmail ändern (google-abgleich /mail-aendern). Ohne das Recht gmail.modify kommt gmail: false zurück.
+const mailGmail = (id, aktion) => db.mailAendern(id, aktion).catch(() => ({ gmail: false }));
+const darfAendern = (konten, mailbox) => konten.some((k) => k.address === mailbox && k.darf_aendern);
+
+function useMail(original) {
+  const [over, setOver] = useState(null);
   const [weg, setWeg] = useState(false);
   useEffect(() => {
-    if (m.direction === 'out') return undefined;
-    const pruefen = (e) => { if (ausschlussPasst(e.detail, m.from_email)) setWeg(true); };
-    window.addEventListener('crm-absender-weg', pruefen);
-    return () => window.removeEventListener('crm-absender-weg', pruefen);
-  }, [m.from_email, m.direction]);
-  const spur = useMailSpur(m);
-  const wartet = offen ? Math.max(1, Math.floor((Date.now() - ts(m.sent_at)) / 864e5)) : 0;
-  const ausBtn = (e) => { e.stopPropagation(); offen.onAus(); };
-  const kannSenden = useKannSenden();
-  const [open, setOpen] = useState(false);
-  const [body, setBody] = useState(null);
-  const [showQuote, setShowQuote] = useState(false);
-  const [fileBusy, setFileBusy] = useState(null);
-  const [gelesen, setGelesen] = useState(!!m.im_crm_gelesen);
-  const ungelesen = m.direction === 'in' && !!m.ungelesen && !gelesen;
-  async function toggle() {
-    setOpen(!open);
-    // Öffnen im CRM gilt hier als gelesen. Gmail erfährt davon nichts (der Abgleich darf dort nur lesen).
-    if (!open && ungelesen) {
-      setGelesen(true);
-      db.update('emails', m.id, { im_crm_gelesen: new Date().toISOString() }).catch(() => {});
-      window.dispatchEvent(new CustomEvent('crm-mail-gelesen', { detail: m.id }));
-    }
-    if (!open && body === null) {
-      try { setBody((await db.get('emails', m.id)).body || ''); } catch (e) { actions.fail(e); }
-    }
-  }
+    setOver(null);
+    setWeg(false);
+    const geaendert = (e) => { if (e.detail.id === original.id) setOver((o) => ({ ...o, ...e.detail.fields })); };
+    const entfernt = (e) => { if (e.detail === original.id) setWeg(true); };
+    const absender = (e) => { if (original.direction !== 'out' && ausschlussPasst(e.detail, original.from_email)) setWeg(true); };
+    window.addEventListener('crm-mail-geaendert', geaendert);
+    window.addEventListener('crm-mail-weg', entfernt);
+    window.addEventListener('crm-absender-weg', absender);
+    return () => {
+      window.removeEventListener('crm-mail-geaendert', geaendert);
+      window.removeEventListener('crm-mail-weg', entfernt);
+      window.removeEventListener('crm-absender-weg', absender);
+    };
+  }, [original.id]);
+  const mail = over ? { ...original, ...over } : original;
+  return { mail, weg, ungelesen: mail.direction === 'in' && !!mail.ungelesen && !mail.im_crm_gelesen };
+}
+
+const mailAktionen = {
+  // Beim Öffnen: im CRM gelesen, mit dem Recht auch in Gmail
+  gelesen(m) {
+    const fields = { im_crm_gelesen: new Date().toISOString() };
+    mailGeaendert(m.id, fields);
+    db.update('emails', m.id, fields).catch(() => {});
+    mailGmail(m.id, 'gelesen');
+  },
+  // Nur mit dem Recht angeboten, sonst setzt der nächste Abgleich die Mail wieder auf gelesen
+  async ungelesen(m, actions) {
+    const fields = { im_crm_gelesen: null, ungelesen: true };
+    mailGeaendert(m.id, fields);
+    try {
+      await db.update('emails', m.id, fields);
+      await mailGmail(m.id, 'ungelesen');
+    } catch (e) { actions.fail(e); }
+  },
+  async archivieren(m, actions) {
+    const r = await mailGmail(m.id, 'archiv');
+    if (!r.gmail) { actions.fail(new Error(tr('Gmail hat die Mail nicht archiviert. Gib das Postfach in den Einstellungen neu frei.'))); return; }
+    mailGeaendert(m.id, { in_inbox: false });
+    db.update('emails', m.id, { in_inbox: false }).catch(() => {});
+    actions.notify(tr('Archiviert.'), async () => {
+      try {
+        await mailGmail(m.id, 'posteingang');
+        await db.update('emails', m.id, { in_inbox: true });
+        mailGeaendert(m.id, { in_inbox: true });
+        window.dispatchEvent(new CustomEvent('crm-mail-da', { detail: m.id }));
+      } catch (e) { actions.fail(e); }
+    }, tr('Rückgängig'));
+  },
+  // Löschen: in Gmail in den Papierkorb (mit dem Recht), im CRM weg. mail_geloescht hält die Mail aus dem Abgleich heraus.
+  async loeschen(m, actions) {
+    try {
+      const voll = await db.get('emails', m.id);
+      const links = await db.listIn('email_persons', 'email_id', [m.id], 'person_id');
+      const r = await mailGmail(m.id, 'papierkorb');
+      const grab = await db.insert('mail_geloescht', { mailbox: voll.mailbox, gmail_id: voll.gmail_id || null, message_id: voll.message_id || null })
+        .catch(() => null);
+      await db.remove('emails', m.id);
+      window.dispatchEvent(new CustomEvent('crm-mail-weg', { detail: m.id }));
+      actions.notify(r.gmail ? tr('Gelöscht. In Gmail liegt die Mail im Papierkorb.') : tr('Aus dem CRM gelöscht. In Gmail liegt die Mail weiter, bis du das Postfach in den Einstellungen zum Löschen freigibst.'), async () => {
+        try {
+          const { snippet, ...zeile } = voll;
+          await db.insert('emails', zeile);
+          for (const l of links) await db.insert('email_persons', { email_id: voll.id, person_id: l.person_id });
+          if (grab) await db.remove('mail_geloescht', grab.id);
+          if (r.gmail) await mailGmail(voll.id, 'zurueck');
+          window.dispatchEvent(new CustomEvent('crm-mail-da', { detail: voll.id }));
+        } catch (e) { actions.fail(e); }
+      }, tr('Rückgängig'));
+    } catch (e) { actions.fail(e); }
+  },
+};
+
+// Kurzangaben einer Mail für Zeile und Karte
+function mailKurz(m, people = []) {
   const out = m.direction === 'out';
   const to = m.to_emails || [];
   // Wie in Gmail: links wer schreibt bzw. „An: …“, daneben Betreff und Textanfang, rechts das Datum
   const who = out ? `An: ${people[0]?.name || to[0] || ''}${to.length > 1 ? ` +${to.length - 1}` : ''}` : (m.from_name || m.from_email);
-  // Links in der Schreibweise „Text <https://…>“ stören in der einzeiligen Vorschau, dort fallen sie weg (v79)
+  // Links in der Schreibweise „Text <https://…>“ stören in der Vorschau, dort fallen sie weg (v79)
   const snippet = String(m.snippet ?? String(m.body || '').slice(0, 400)).replace(/\s*<https?:\/\/[^\s<>]*>?/g, '').replace(/\s+/g, ' ').slice(0, 180);
+  return { out, to, who, snippet };
+}
+
+function EmailItem({ mail, people = [], showBox = false, offen = null }) {
+  const { actions, isGuest, isLeser } = useApp();
+  const { mail: m, weg, ungelesen } = useMail(mail);
+  const konten = useGoogleKonten();
+  const spur = useMailSpur(m);
+  const kannSenden = useKannSenden();
+  const [open, setOpen] = useState(false);
+  const wartet = offen ? Math.max(1, Math.floor((Date.now() - ts(m.sent_at)) / 864e5)) : 0;
+  const ausBtn = (e) => { e.stopPropagation(); offen.onAus(); };
+  function toggle() {
+    if (!open && ungelesen) mailAktionen.gelesen(m);
+    setOpen(!open);
+  }
+  const { out, who, snippet } = mailKurz(m, people);
+  const gmailUrl = m.gmail_id ? `https://mail.google.com/mail/?authuser=${encodeURIComponent(m.mailbox)}#all/${m.gmail_id}` : null;
+  const replyHref = `#/mail/neu?antwort=${m.id}`;
+  const person = people[0];
+  const taskHref = person ? `#/karte/neu?kontakt=${person.id}&titel=${encodeURIComponent(m.subject || '')}` : null;
+  const files = m.attachments || [];
+  const mitglied = !isGuest && !isLeser;
+  const archivBar = mitglied && (m.in_inbox ?? !out) && darfAendern(konten, m.mailbox);
+  const stopp = (f) => (e) => { e.stopPropagation(); f(); };
+  if (weg) return null;
+  return html`<article class=${'mail' + (open ? ' open' : '') + (ungelesen ? ' neu' : '')}>
+    <div class="mail-row" role="button" tabindex="0" aria-expanded=${open} onClick=${toggle}
+      onKeyDown=${(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggle(); } }}>
+      <span class=${'mail-dir ' + (out ? 'out' : 'in')} title=${out ? tr('Gesendet') : ungelesen ? tr('Ungelesen') : tr('Empfangen')}>${out ? '↗' : '↘'}</span>
+      <span class="mail-from">${who}</span>
+      <span class="mail-line">
+        ${offen && html`<span class="mail-wait" title=${tr('So lange wartest du schon auf eine Antwort')}>${tr('seit')} ${wartet === 1 ? tr('1 Tag') : tr('{wartet} Tagen', { wartet })}</span>`}
+        ${showBox && html`<span class="mail-box">${m.mailbox.split('@')[1] || m.mailbox}</span>`}
+        ${spur && html`<span class=${'mail-spur' + (spur.klicks ? ' klick' : spur.geoeffnet ? ' offen' : '')}
+          title=${tr('Verfolgt: Öffnen und Klicks')}>${spurKurz(spur)}</span>`}
+        <span class="mail-subject">${m.subject || tr('(ohne Betreff)')}</span>
+        ${snippet && html`<span class="mail-snippet"> – ${snippet}</span>`}
+      </span>
+      <span class="mail-clip">${files.length > 0 && html`<span title=${files.join(', ')}><${Icon} n="clip" /></span>`}</span>
+      <span class="mail-end">
+        <span class="mail-date" title=${fullDate(m.sent_at)}>${mailDate(m.sent_at)}</span>
+        <span class="mail-actions" onClick=${(e) => e.stopPropagation()}>
+          ${kannSenden ? html`<a class="icon-btn sm" href=${replyHref} title=${tr('Antworten')} aria-label=${tr('Antworten')}><${Icon} n="reply" /></a>`
+    : gmailUrl && html`<a class="icon-btn sm" href=${gmailUrl} target="_blank" rel="noopener" title=${tr('In Gmail öffnen und antworten')} aria-label=${tr('In Gmail antworten')}><${Icon} n="reply" /></a>`}
+          ${taskHref && html`<a class="icon-btn sm" href=${taskHref} title=${tr('Deal mit {name} anlegen', { name: person.name })} aria-label=${tr('Deal anlegen')}><${Icon} n="board" /></a>`}
+          ${person && html`<a class="icon-btn sm" href=${`#/termin/neu?gast=${person.id}`} title=${tr('Termin mit {name}', { name: person.name })} aria-label=${tr('Termin einladen')}><${Icon} n="calendar" /></a>`}
+          ${person && html`<a class="icon-btn sm" href=${`#/kontakt/${person.id}`} title=${tr('Kontakt {name} öffnen', { name: person.name })} aria-label=${tr('Kontakt öffnen')}><${Icon} n="person" /></a>`}
+          ${offen && html`<button type="button" class="icon-btn sm" onClick=${ausBtn} title=${tr('Braucht keine Antwort, ausblenden')} aria-label=${tr('Braucht keine Antwort')}><${Icon} n="check" /></button>`}
+          ${archivBar && html`<button type="button" class="icon-btn sm" onClick=${stopp(() => mailAktionen.archivieren(m, actions))} title=${tr('Archivieren')} aria-label=${tr('Archivieren')}><${Icon} n="archiv" /></button>`}
+          ${mitglied && html`<button type="button" class="icon-btn sm" onClick=${stopp(() => mailAktionen.loeschen(m, actions))} title=${tr('Löschen')} aria-label=${tr('Löschen')}><${Icon} n="trash" /></button>`}
+          <${ClaudeButton} prompt=${claudeAsk.mail(m)} cls="icon-btn sm" label="" />
+        </span>
+      </span>
+    </div>
+    ${open && html`<div class="mail-body"><${MailInhalt} m=${m} people=${people} offen=${offen} /></div>`}
+  </article>`;
+}
+
+// Inhalt einer geöffneten Mail: in der Liste aufgeklappt oder rechts im Lesebereich (kopf: Betreff groß darüber)
+function MailInhalt({ m, people = [], offen = null, kopf = false }) {
+  const { actions, isGuest, isLeser } = useApp();
+  const konten = useGoogleKonten();
+  const spur = useMailSpur(m);
+  const kannSenden = useKannSenden();
+  const [body, setBody] = useState(null);
+  const [showQuote, setShowQuote] = useState(false);
+  const [fileBusy, setFileBusy] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    setBody(null);
+    setShowQuote(false);
+    db.get('emails', m.id).then((r) => { if (alive) setBody(r?.body || ''); }).catch((e) => { if (alive) { setBody(''); actions.fail(e); } });
+    return () => { alive = false; };
+  }, [m.id]);
+  const out = m.direction === 'out';
+  const to = m.to_emails || [];
   const cut = body ? body.search(QUOTE_START) : -1;
   const main = body && cut > 0 ? body.slice(0, cut).trimEnd() : body;
   const quote = body && cut > 0 ? body.slice(cut) : '';
@@ -6507,7 +6705,9 @@ function EmailItem({ mail: m, people = [], showBox = false, offen = null }) {
   const person = people[0];
   const taskHref = person ? `#/karte/neu?kontakt=${person.id}&titel=${encodeURIComponent(m.subject || '')}` : null;
   const files = m.attachments || [];
-  const kannAusschliessen = !out && !isGuest && !isLeser && /@[^@\s]+\.[^@\s]+$/.test(m.from_email || '');
+  const mitglied = !isGuest && !isLeser;
+  const aendern = mitglied && darfAendern(konten, m.mailbox);
+  const kannAusschliessen = !out && mitglied && /@[^@\s]+\.[^@\s]+$/.test(m.from_email || '');
   async function ausschliessen() {
     const adresse = m.from_email.toLowerCase();
     const domain = adresse.split('@')[1];
@@ -6543,66 +6743,75 @@ function EmailItem({ mail: m, people = [], showBox = false, offen = null }) {
       }
     } catch (e) { if (w) w.close(); actions.fail(e); } finally { setFileBusy(null); }
   }
-  if (weg) return null;
-  return html`<article class=${'mail' + (open ? ' open' : '') + (ungelesen ? ' neu' : '')}>
-    <div class="mail-row" role="button" tabindex="0" aria-expanded=${open} onClick=${toggle}
-      onKeyDown=${(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggle(); } }}>
-      <span class=${'mail-dir ' + (out ? 'out' : 'in')} title=${out ? tr('Gesendet') : ungelesen ? tr('Ungelesen') : tr('Empfangen')}>${out ? '↗' : '↘'}</span>
-      <span class="mail-from">${who}</span>
-      <span class="mail-line">
-        ${offen && html`<span class="mail-wait" title=${tr('So lange wartest du schon auf eine Antwort')}>${tr('seit')} ${wartet === 1 ? tr('1 Tag') : tr('{wartet} Tagen', { wartet })}</span>`}
-        ${showBox && html`<span class="mail-box">${m.mailbox.split('@')[1] || m.mailbox}</span>`}
-        ${spur && html`<span class=${'mail-spur' + (spur.klicks ? ' klick' : spur.geoeffnet ? ' offen' : '')}
-          title=${tr('Verfolgt: Öffnen und Klicks')}>${spurKurz(spur)}</span>`}
-        <span class="mail-subject">${m.subject || tr('(ohne Betreff)')}</span>
-        ${snippet && html`<span class="mail-snippet"> – ${snippet}</span>`}
-      </span>
-      <span class="mail-clip">${files.length > 0 && html`<span title=${files.join(', ')}><${Icon} n="clip" /></span>`}</span>
-      <span class="mail-end">
-        <span class="mail-date" title=${fullDate(m.sent_at)}>${mailDate(m.sent_at)}</span>
-        <span class="mail-actions" onClick=${(e) => e.stopPropagation()}>
-          ${kannSenden ? html`<a class="icon-btn sm" href=${replyHref} title=${tr('Antworten')} aria-label=${tr('Antworten')}><${Icon} n="reply" /></a>`
-    : gmailUrl && html`<a class="icon-btn sm" href=${gmailUrl} target="_blank" rel="noopener" title=${tr('In Gmail öffnen und antworten')} aria-label=${tr('In Gmail antworten')}><${Icon} n="reply" /></a>`}
-          ${taskHref && html`<a class="icon-btn sm" href=${taskHref} title=${tr('Deal mit {name} anlegen', { name: person.name })} aria-label=${tr('Deal anlegen')}><${Icon} n="board" /></a>`}
-          ${person && html`<a class="icon-btn sm" href=${`#/termin/neu?gast=${person.id}`} title=${tr('Termin mit {name}', { name: person.name })} aria-label=${tr('Termin einladen')}><${Icon} n="calendar" /></a>`}
-          ${person && html`<a class="icon-btn sm" href=${`#/kontakt/${person.id}`} title=${tr('Kontakt {name} öffnen', { name: person.name })} aria-label=${tr('Kontakt öffnen')}><${Icon} n="person" /></a>`}
-          ${offen && html`<button type="button" class="icon-btn sm" onClick=${ausBtn} title=${tr('Braucht keine Antwort, ausblenden')} aria-label=${tr('Braucht keine Antwort')}><${Icon} n="check" /></button>`}
-          <${ClaudeButton} prompt=${claudeAsk.mail(m)} cls="icon-btn sm" label="" />
-        </span>
-      </span>
-    </div>
-    ${open && html`<div class="mail-body">
-      <p class="meta">${out ? `An ${to.join(', ')}` : tr('Von {0}', { 0: m.from_name ? `${m.from_name} <${m.from_email}>` : m.from_email })} · ${fullDate(m.sent_at)} ${tr('· Postfach')} ${m.mailbox}</p>
-      ${body === null ? html`<p class="muted small">${tr('Lädt …')}</p>` : html`
-        <div class="mail-text">${main ? html`<${LinkText} text=${main} />` : tr('(kein Text)')}</div>
-        ${quote && html`<button class="btn link sm" onClick=${() => setShowQuote(!showQuote)}>${showQuote ? tr('Verlauf ausblenden') : tr('Zitierten Verlauf anzeigen')}</button>`}
-        ${quote && showQuote && html`<div class="mail-text quote"><${LinkText} text=${quote} /></div>`}`}
-      ${spur && html`<div class="spur-info">
-        <strong>${tr('Verfolgung')}</strong>
-        <span>${spur.geoeffnet ? tr('Geöffnet {0}, zuerst {1}{2}', { 0: spur.geoeffnet === 1 ? tr('einmal') : tr('{0}-mal', { 0: spur.geoeffnet }), 1: fullDate(spur.zuerst_geoeffnet), 2: spur.geoeffnet > 1 ? tr(', zuletzt {0}', { 0: fullDate(spur.zuletzt_geoeffnet) }) : '' }) : tr('Noch nicht geöffnet')}</span>
-        ${(spur.klick_liste || []).length > 0 ? html`<ul class="spur-klicks">${spur.klick_liste.slice(0, 10).map((k, i) => html`<li key=${i}>
-          <span class="muted">${fullDate(k.at)}</span> <span class="ell">${String(k.link || '').replace(/^https?:\/\//, '')}</span></li>`)}</ul>`
+  const von = m.from_name ? `${m.from_name} <${m.from_email}>` : m.from_email;
+  return html`
+    ${kopf ? html`<div class="mail-lese-kopf">
+        <h2>${m.subject || tr('(ohne Betreff)')}</h2>
+        <p class="meta"><strong>${out ? tr('An {0}', { 0: to.join(', ') }) : von}</strong></p>
+        <p class="meta">${fullDate(m.sent_at)} ${tr('· Postfach')} ${m.mailbox}${!out && to.length ? html` · ${tr('an {0}', { 0: to.join(', ') })}` : ''}</p>
+      </div>`
+    : html`<p class="meta">${out ? `An ${to.join(', ')}` : tr('Von {0}', { 0: von })} · ${fullDate(m.sent_at)} ${tr('· Postfach')} ${m.mailbox}</p>`}
+    ${body === null ? html`<p class="muted small">${tr('Lädt …')}</p>` : html`
+      <div class="mail-text">${main ? html`<${LinkText} text=${main} />` : tr('(kein Text)')}</div>
+      ${quote && html`<button class="btn link sm" onClick=${() => setShowQuote(!showQuote)}>${showQuote ? tr('Verlauf ausblenden') : tr('Zitierten Verlauf anzeigen')}</button>`}
+      ${quote && showQuote && html`<div class="mail-text quote"><${LinkText} text=${quote} /></div>`}`}
+    ${spur && html`<div class="spur-info">
+      <strong>${tr('Verfolgung')}</strong>
+      <span>${spur.geoeffnet ? tr('Geöffnet {0}, zuerst {1}{2}', { 0: spur.geoeffnet === 1 ? tr('einmal') : tr('{0}-mal', { 0: spur.geoeffnet }), 1: fullDate(spur.zuerst_geoeffnet), 2: spur.geoeffnet > 1 ? tr(', zuletzt {0}', { 0: fullDate(spur.zuletzt_geoeffnet) }) : '' }) : tr('Noch nicht geöffnet')}</span>
+      ${(spur.klick_liste || []).length > 0 ? html`<ul class="spur-klicks">${spur.klick_liste.slice(0, 10).map((k, i) => html`<li key=${i}>
+        <span class="muted">${fullDate(k.at)}</span> <span class="ell">${String(k.link || '').replace(/^https?:\/\//, '')}</span></li>`)}</ul>`
     : html`<span>${tr('Noch kein Klick auf einen Link')}</span>`}
-        <span class="muted small">${tr('„Geöffnet“ ist ungenau, weil manche Mailprogramme Bilder vorab laden und andere gar nicht. Klicks sind verlässlicher.')}</span>
-      </div>`}
-      ${files.length > 0 && html`<div class="mail-attach">
-        ${files.map((f, i) => html`<button type="button" key=${f + i} class="mail-file" disabled=${fileBusy === i} title=${tr('{f} öffnen', { f })} onClick=${() => openFile(f, i)}>
-          <${Icon} n="file" /><span>${fileBusy === i ? tr('Öffnet …') : f}</span></button>`)}
-      </div>`}
-      <div class="mail-buttons">
-        ${kannSenden && html`<a class="btn sm" href=${replyHref}><${Icon} n="reply" />${offen ? tr('Nachhaken') : tr('Antworten')}</a>`}
-        ${offen && html`<button type="button" class="btn sm" onClick=${ausBtn}><${Icon} n="check" />${tr('Braucht keine Antwort')}</button>`}
-        ${kannSenden && weitere > (out ? 1 : 0) && html`<a class="btn sm" href=${replyHref + '&alle=1'}><${Icon} n="reply" />${tr('Allen antworten')}</a>`}
-        ${gmailUrl && html`<a class="btn sm" href=${gmailUrl} target="_blank" rel="noopener"><${Icon} n=${kannSenden ? 'link' : 'reply'} />${kannSenden ? tr('In Gmail öffnen') : tr('In Gmail antworten')}</a>`}
-        ${taskHref && html`<a class="btn sm" href=${taskHref}><${Icon} n="board" />${tr('Deal anlegen')}</a>`}
-        ${person && html`<a class="btn sm" href=${`#/termin/neu?gast=${person.id}`}><${Icon} n="calendar" />${tr('Termin einladen')}</a>`}
-        <${ClaudeButton} prompt=${claudeAsk.mail(m)} />
-        ${people.map((p) => html`<a key=${p.id} class="btn sm ghost" href=${`#/kontakt/${p.id}`}><${Icon} n="person" />${p.name}</a>`)}
-        ${kannAusschliessen && html`<button type="button" class="btn sm ghost mail-ausschluss" onClick=${ausschliessen}
-          title=${tr('Mails von {0} nicht mehr ins CRM holen', { 0: m.from_email })}><${Icon} n="close" />${tr('Absender ausschließen')}</button>`}
-      </div>
+      <span class="muted small">${tr('„Geöffnet“ ist ungenau, weil manche Mailprogramme Bilder vorab laden und andere gar nicht. Klicks sind verlässlicher.')}</span>
     </div>`}
-  </article>`;
+    ${files.length > 0 && html`<div class="mail-attach">
+      ${files.map((f, i) => html`<button type="button" key=${f + i} class="mail-file" disabled=${fileBusy === i} title=${tr('{f} öffnen', { f })} onClick=${() => openFile(f, i)}>
+        <${Icon} n="file" /><span>${fileBusy === i ? tr('Öffnet …') : f}</span></button>`)}
+    </div>`}
+    <div class="mail-buttons">
+      ${kannSenden && html`<a class="btn sm" href=${replyHref}><${Icon} n="reply" />${offen ? tr('Nachhaken') : tr('Antworten')}</a>`}
+      ${offen && html`<button type="button" class="btn sm" onClick=${() => offen.onAus()}><${Icon} n="check" />${tr('Braucht keine Antwort')}</button>`}
+      ${kannSenden && weitere > (out ? 1 : 0) && html`<a class="btn sm" href=${replyHref + '&alle=1'}><${Icon} n="reply" />${tr('Allen antworten')}</a>`}
+      ${gmailUrl && html`<a class="btn sm" href=${gmailUrl} target="_blank" rel="noopener"><${Icon} n=${kannSenden ? 'link' : 'reply'} />${kannSenden ? tr('In Gmail öffnen') : tr('In Gmail antworten')}</a>`}
+      ${taskHref && html`<a class="btn sm" href=${taskHref}><${Icon} n="board" />${tr('Deal anlegen')}</a>`}
+      ${person && html`<a class="btn sm" href=${`#/termin/neu?gast=${person.id}`}><${Icon} n="calendar" />${tr('Termin einladen')}</a>`}
+      <${ClaudeButton} prompt=${claudeAsk.mail(m)} />
+      ${people.map((p) => html`<a key=${p.id} class="btn sm ghost" href=${`#/kontakt/${p.id}`}><${Icon} n="person" />${p.name}</a>`)}
+    </div>
+    ${mitglied && html`<div class="mail-buttons mail-verwalten">
+      ${aendern && (m.in_inbox ?? !out) && html`<button type="button" class="btn sm ghost" onClick=${() => mailAktionen.archivieren(m, actions)}><${Icon} n="archiv" />${tr('Archivieren')}</button>`}
+      ${aendern && !out && html`<button type="button" class="btn sm ghost" onClick=${() => mailAktionen.ungelesen(m, actions)}><${Icon} n="mail" />${tr('Als ungelesen markieren')}</button>`}
+      <button type="button" class="btn sm ghost" onClick=${() => mailAktionen.loeschen(m, actions)}><${Icon} n="trash" />${tr('Löschen')}</button>
+      ${kannAusschliessen && html`<button type="button" class="btn sm ghost mail-ausschluss" onClick=${ausschliessen}
+        title=${tr('Mails von {0} nicht mehr ins CRM holen', { 0: m.from_email })}><${Icon} n="close" />${tr('Absender ausschließen')}</button>`}
+    </div>`}
+  `;
+}
+
+// Zweispaltige Ansicht (v98): links die Karte einer Mail, rechts der Lesebereich
+function MailKarte({ mail, people = [], aktiv, onSelect, showBox = false, offen = null }) {
+  const { mail: m, weg, ungelesen } = useMail(mail);
+  if (weg) return null;
+  const { who, snippet } = mailKurz(m, people);
+  const files = m.attachments || [];
+  const wartet = offen ? Math.max(1, Math.floor((Date.now() - ts(m.sent_at)) / 864e5)) : 0;
+  return html`<button type="button" class=${'mail-karte' + (aktiv ? ' aktiv' : '') + (ungelesen ? ' neu' : '')}
+    aria-current=${aktiv ? 'true' : null} data-mail=${m.id} onClick=${() => onSelect(m.id)}>
+    <span class="mk-kopf"><span class="mk-von">${who}</span>
+      ${files.length > 0 && html`<span class="mk-clip" title=${files.join(', ')}><${Icon} n="clip" /></span>`}
+      <span class="mk-zeit" title=${fullDate(m.sent_at)}>${mailDate(m.sent_at)}</span></span>
+    <span class="mk-betreff">
+      ${offen && html`<span class="mail-wait">${tr('seit')} ${wartet === 1 ? tr('1 Tag') : tr('{wartet} Tagen', { wartet })}</span>`}
+      ${showBox && html`<span class="mail-box">${m.mailbox.split('@')[1] || m.mailbox}</span>`}
+      ${m.subject || tr('(ohne Betreff)')}</span>
+    ${snippet && html`<span class="mk-text">${snippet}</span>`}
+  </button>`;
+}
+
+function MailLese({ mail, people = [], offen = null }) {
+  const { mail: m, weg, ungelesen } = useMail(mail);
+  useEffect(() => { if (ungelesen) mailAktionen.gelesen(m); }, [m.id]);
+  if (weg) return null;
+  return html`<article class="mail-lese-inhalt"><${MailInhalt} m=${m} people=${people} offen=${offen} kopf /></article>`;
 }
 
 // ---------------------------------------------------------------------------
