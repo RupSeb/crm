@@ -1576,6 +1576,14 @@ details.more[open] summary { margin-bottom: 12px; }
 .vorlage-neu p { flex-basis: 100%; margin: 0; }
 .vorlage-form { display: flex; flex-direction: column; gap: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; }
 .field .vorlage-zeile + .vorlage-zeile { margin-top: 6px; }
+/* Ausgeschlossene Absender (v96) */
+.ausschluss-liste { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 10px; }
+.ausschluss-liste li { display: flex; align-items: center; gap: 10px; padding: 6px 10px; min-width: 0; }
+.ausschluss-liste li + li { border-top: 1px solid var(--border); }
+.ausschluss-liste .ell { flex: 1 1 auto; min-width: 0; }
+.ausschluss-neu { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ausschluss-neu input { flex: 1 1 220px; min-width: 0; }
+.mail-buttons .mail-ausschluss { color: var(--muted); }
 .pfarben { display: inline-flex; align-items: center; gap: 6px; }
 .pfarben input {
   -webkit-appearance: none; appearance: none; width: 22px; height: 22px; padding: 0; border: 0;

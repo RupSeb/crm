@@ -1006,6 +1006,21 @@ function Main({ session }) {
           return saved;
         } catch (err) { fail(err); throw err; }
       },
+      // Absender nicht mehr ins CRM holen (51_mail_ausschluss.sql, v96). Bisherige Mails von dort und Kontakte, die nur dafür
+      // angelegt wurden, entfernt die Datenbank. Offene Mail-Listen laden über das Ereignis neu.
+      async absenderAusschliessen(eintrag) {
+        try {
+          const r = await db.rpc('mail_absender_ausschliessen', { p_eintrag: eintrag });
+          window.dispatchEvent(new CustomEvent('crm-absender-weg', { detail: r?.eintrag || eintrag }));
+          await load();
+          refreshCounts();
+          const teile = [r?.mails ? (r.mails === 1 ? tr('1 Mail') : tr('{0} Mails', { 0: r.mails })) : '',
+            r?.kontakte ? (r.kontakte === 1 ? tr('1 Kontakt') : tr('{0} Kontakte', { 0: r.kontakte })) : ''].filter(Boolean);
+          setToast({ text: teile.length ? tr('{0} kommt nicht mehr ins CRM. Entfernt: {1}.', { 0: r.eintrag, 1: teile.join(tr(' und ')) })
+            : tr('{0} kommt nicht mehr ins CRM.', { 0: r?.eintrag || eintrag }) });
+          return r;
+        } catch (e) { fail(e); throw e; }
+      },
       load,
       fail,
       refreshCounts,
@@ -1774,6 +1789,52 @@ function PushSettings() {
 
 // Terminlink für den Knopf im Mailfenster: ein Standard-Link, auf Wunsch ein eigener je Postfach, und der Satz davor
 // Mailvorlagen (v84): eigene Vorlagen mit Platzhaltern, nur für die Person selbst (45_vorlagen_anrufe.sql)
+// Ausgeschlossene Absender (51_mail_ausschluss.sql, v96): der Abgleich holt ihre Mails nicht mehr ins CRM
+function MailAusschlussSettings() {
+  const { actions } = useApp();
+  const [liste, setListe] = useState(null);
+  const [neu, setNeu] = useState('');
+  const [busy, setBusy] = useState(false);
+  const laden = () => db.list('mail_ausschluss').then((r) => setListe([...r].sort((a, b) => a.eintrag.localeCompare(b.eintrag)))).catch(() => setListe([]));
+  useEffect(() => {
+    laden();
+    window.addEventListener('crm-absender-weg', laden);
+    return () => window.removeEventListener('crm-absender-weg', laden);
+  }, []);
+  const gueltig = /^(@[^@\s]+\.[^@\s]+|[^@\s]+@[^@\s]+\.[^@\s]+)$/.test(neu.trim());
+  async function hinzu() {
+    if (!gueltig || busy) return;
+    const e = neu.trim().toLowerCase();
+    const v = await actions.ask({
+      title: tr('{0} ausschließen?', { 0: e }),
+      text: tr('Neue Mails von dort kommen nicht mehr ins CRM. Bisherige Mails von dort verschwinden aus dem CRM, in Gmail bleiben sie.'),
+      buttons: [{ label: tr('Abbrechen'), value: 'cancel', kind: 'ghost' }, { label: tr('Ausschließen'), value: 'ok', kind: 'danger' }],
+    });
+    if (v !== 'ok') return;
+    setBusy(true);
+    try { await actions.absenderAusschliessen(e); setNeu(''); } catch { /* Meldung kommt über fail */ } finally { setBusy(false); }
+  }
+  async function entfernen(x) {
+    try {
+      await db.remove('mail_ausschluss', x.id);
+      setListe((l) => l.filter((y) => y.id !== x.id));
+      actions.notify(tr('Neue Mails von {0} kommen wieder ins CRM.', { 0: x.eintrag }));
+    } catch (e) { actions.fail(e); }
+  }
+  return html`<div class="field"><span>${tr('Ausgeschlossene Absender')}</span>
+    <p class="muted small">${tr('Mails von diesen Adressen oder Domains holt der Abgleich nicht ins CRM. In Gmail ändert sich nichts. Am schnellsten geht es über „Absender ausschließen“ in einer geöffneten Mail.')}</p>
+    ${liste === null ? html`<p class="muted small">${tr('Lädt …')}</p>`
+    : liste.length > 0 && html`<ul class="ausschluss-liste">${liste.map((x) => html`<li key=${x.id}>
+      <span class="ell">${x.eintrag}</span>
+      <button type="button" class="btn link sm" onClick=${() => entfernen(x)} title=${tr('Mails von {0} wieder ins CRM holen', { 0: x.eintrag })}>${tr('Wieder zulassen')}</button></li>`)}</ul>`}
+    <div class="ausschluss-neu">
+      <input type="text" value=${neu} placeholder=${tr('Adresse oder @firma.de')} aria-label=${tr('Adresse oder Domain')}
+        onInput=${(e) => setNeu(e.target.value)} onKeyDown=${(e) => { if (e.key === 'Enter') { e.preventDefault(); hinzu(); } }} />
+      <button type="button" class="btn" disabled=${!gueltig || busy} onClick=${hinzu}>${tr('Ausschließen')}</button>
+    </div>
+  </div>`;
+}
+
 function MailVorlagenSettings() {
   const { mail_vorlagen: vorlagen = [], actions } = useApp();
   const [form, setForm] = useState(null);
@@ -1992,6 +2053,7 @@ function SettingsSheet({ onLogout }) {
       ${!isGuest && !isLeser && html`<${KalenderSettings} />`}
       ${!isGuest && !isLeser && html`<${TerminLinkSettings} />`}
       ${!isGuest && !isLeser && html`<${MailVorlagenSettings} />`}
+      ${!isGuest && !isLeser && html`<${MailAusschlussSettings} />`}
       ${!isGuest && !isLeser && html`<${ProjekteSettings} />`}
       <div class="field"><span>${tr('Zwei-Faktor')}</span>
         ${newFactor ? html`
@@ -6227,6 +6289,11 @@ function MailboxPage() {
     actions.setPostfachNeu(0);
   }, []);
   useEffect(() => {
+    const neuLaden = () => setReloadKey((k) => k + 1);
+    window.addEventListener('crm-absender-weg', neuLaden);
+    return () => window.removeEventListener('crm-absender-weg', neuLaden);
+  }, []);
+  useEffect(() => {
     // Erst nach dem ersten Merken, sonst überholt dieser Aufruf den obigen und nichts wäre hervorgehoben
     if (!neu || seenBefore === undefined) return;
     db.rpc('postfach_gesehen').catch(() => {});
@@ -6372,8 +6439,21 @@ function LinkText({ text }) {
 
 // offen: in der Ansicht „Ohne Antwort“, mit onAus fürs Ausblenden.
 // Ungelesen (fett) ist eine eingehende Mail, die in Gmail ungelesen ist und hier noch nicht geöffnet wurde (v95).
+// Freemail-Domains (FREEMAIL weiter unten) lassen sich nicht als Ganzes ausschließen, dort schreiben ganz verschiedene Leute
+const ausschlussPasst = (eintrag, adresse) => {
+  const a = String(adresse || '').toLowerCase();
+  return a === eintrag || '@' + (a.split('@')[1] || '') === eintrag;
+};
+
 function EmailItem({ mail: m, people = [], showBox = false, offen = null }) {
-  const { actions } = useApp();
+  const { actions, isGuest, isLeser } = useApp();
+  const [weg, setWeg] = useState(false);
+  useEffect(() => {
+    if (m.direction === 'out') return undefined;
+    const pruefen = (e) => { if (ausschlussPasst(e.detail, m.from_email)) setWeg(true); };
+    window.addEventListener('crm-absender-weg', pruefen);
+    return () => window.removeEventListener('crm-absender-weg', pruefen);
+  }, [m.from_email, m.direction]);
   const spur = useMailSpur(m);
   const wartet = offen ? Math.max(1, Math.floor((Date.now() - ts(m.sent_at)) / 864e5)) : 0;
   const ausBtn = (e) => { e.stopPropagation(); offen.onAus(); };
@@ -6411,6 +6491,22 @@ function EmailItem({ mail: m, people = [], showBox = false, offen = null }) {
   const person = people[0];
   const taskHref = person ? `#/karte/neu?kontakt=${person.id}&titel=${encodeURIComponent(m.subject || '')}` : null;
   const files = m.attachments || [];
+  const kannAusschliessen = !out && !isGuest && !isLeser && /@[^@\s]+\.[^@\s]+$/.test(m.from_email || '');
+  async function ausschliessen() {
+    const adresse = m.from_email.toLowerCase();
+    const domain = adresse.split('@')[1];
+    const eigene = domain === String(m.mailbox).toLowerCase().split('@')[1];
+    const buttons = [{ label: tr('Abbrechen'), value: 'cancel', kind: 'ghost' }];
+    if (!FREEMAIL.has(domain) && !eigene) buttons.push({ label: tr('Alle von @{0}', { 0: domain }), value: '@' + domain, kind: 'ghost' });
+    buttons.push({ label: tr('Nur {0}', { 0: adresse }), value: adresse, kind: 'danger' });
+    const v = await actions.ask({
+      title: tr('Absender nicht mehr ins CRM holen?'),
+      text: tr('Neue Mails kommen dann nicht mehr ins CRM. Die bisherigen Mails von dort verschwinden aus dem CRM, in Gmail bleiben sie. Einen Kontakt, den der Abgleich nur dafür angelegt hat, entfernt das CRM mit. Rückgängig machen kannst du das in den Einstellungen unter „Ausgeschlossene Absender“.'),
+      buttons,
+    });
+    if (!v || v === 'cancel') return;
+    try { await actions.absenderAusschliessen(v); } catch { /* Meldung kommt über fail */ }
+  }
   // Anhang aus Gmail holen (google-abgleich, /anhang-link). PDF, Bilder und Text zeigt der Browser im neuen Fenster,
   // das Fenster muss sofort aufgehen, sonst blockt es das iPhone nach dem Warten auf den Link. Der Rest wird geladen.
   async function openFile(name, i) {
@@ -6431,6 +6527,7 @@ function EmailItem({ mail: m, people = [], showBox = false, offen = null }) {
       }
     } catch (e) { if (w) w.close(); actions.fail(e); } finally { setFileBusy(null); }
   }
+  if (weg) return null;
   return html`<article class=${'mail' + (open ? ' open' : '') + (ungelesen ? ' neu' : '')}>
     <div class="mail-row" role="button" tabindex="0" aria-expanded=${open} onClick=${toggle}
       onKeyDown=${(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggle(); } }}>
@@ -6485,6 +6582,8 @@ function EmailItem({ mail: m, people = [], showBox = false, offen = null }) {
         ${person && html`<a class="btn sm" href=${`#/termin/neu?gast=${person.id}`}><${Icon} n="calendar" />${tr('Termin einladen')}</a>`}
         <${ClaudeButton} prompt=${claudeAsk.mail(m)} />
         ${people.map((p) => html`<a key=${p.id} class="btn sm ghost" href=${`#/kontakt/${p.id}`}><${Icon} n="person" />${p.name}</a>`)}
+        ${kannAusschliessen && html`<button type="button" class="btn sm ghost mail-ausschluss" onClick=${ausschliessen}
+          title=${tr('Mails von {0} nicht mehr ins CRM holen', { 0: m.from_email })}><${Icon} n="close" />${tr('Absender ausschließen')}</button>`}
       </div>
     </div>`}
   </article>`;
@@ -7870,7 +7969,7 @@ const COMPANY_FORM_RE = /\b(GmbH|mbH|mbB|AG|SE|UG|KG|OHG|GbR|e\.\s?K\.|e\.\s?V\.
 const JOB_RE = /(geschäftsführ|inhaber|gründer|founder|\bceo\b|\bcfo\b|\bcto\b|\bcoo\b|director|direktor|leiter|leitung|head of|manager|berater|consultant|vertrieb|sales|partner|referent|assistent|assistant|projekt|account|makler|vorstand|prokurist|spezialist|specialist|engineer|ingenieur|architekt|officer|owner|president|team ?lead|marketing|einkauf|verkauf|associate|analyst|sachbearbeit|kundenbetreuer)/i;
 const FREEMAIL = new Set(['gmail.com', 'googlemail.com', 'gmx.de', 'gmx.net', 'web.de', 't-online.de', 'outlook.com', 'outlook.de',
   'hotmail.com', 'hotmail.de', 'yahoo.com', 'yahoo.de', 'icloud.com', 'me.com', 'aol.com', 'posteo.de', 'freenet.de', 'mail.de',
-  'proton.me', 'protonmail.com', 'live.com', 'live.de', 'msn.com', 'arcor.de']);
+  'proton.me', 'protonmail.com', 'live.com', 'live.de', 'msn.com', 'arcor.de', 'gmx.at', 'gmx.ch', 'mac.com', 'mailbox.org', 'eircom.net']);
 const umlautPlain = (s) => norm(String(s).replace(/ä/gi, 'ae').replace(/ö/gi, 'oe').replace(/ü/gi, 'ue').replace(/ß/g, 'ss'));
 const hostOf = (u) => String(u || '').toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0];
 // Anzahl der Tippfehler zwischen zwei Wörtern (Levenshtein)

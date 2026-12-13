@@ -47,6 +47,8 @@ export function demoSeed() {
   const david = person('David Test', partner, { emails: ['d.test@example.net'], phones: ['+49 170 0000004'], updated_at: ago(1) });
   const eva = person('Eva Probst', null, { labels: ['Interessent'], phones: ['+49 160 0000005'] });
   const frank = person('Frank Platzhalter', null, { labels: ['Interessent'], updated_at: ago(12) });
+  // Automatische Formular-Mails, die der Abgleich wegen dieses Kontakts durchlässt (v96: „Absender ausschließen“)
+  const formular = person('Formular Anfragen', null, { emails: ['formular@anfragen.example'], labels: ['Aus E-Mail'], updated_at: ago(2) });
 
   const inDays = (n) => {
     const d = new Date(Date.now() + n * 864e5);
@@ -159,6 +161,8 @@ export function demoSeed() {
   mail(anna, 'out', 'Angebot Kundenportal', 1, 'Hallo Frau Beispiel,\n\ndas Angebot kommt bis Freitag.\n\nBeste Grüße\nAlex Demo\n\nAm 29.10.2026 um 10:12 schrieb Anna Beispiel:\n> Wann können wir mit dem Angebot rechnen?');
   // Follow-up-Status: Clara hat auf die wartende Aufgabe geantwortet, David und eine Anfrage ohne Kontakt noch nicht
   mail(clara, 'out', 'Mietvertrag Entwurf', 6, 'Hallo Frau Probe,\n\nanbei der Entwurf. Passt das so?\n\nBeste Grüße\nAlex Demo');
+  mail(formular, 'in', 'Neue Anfrage über das Kontaktformular: Max Platzhalter', 0, 'Neue Anfrage\n\nName: Max Platzhalter\nFirma: Beispiel GmbH', { ungelesen: true });
+  mail(formular, 'in', 'Neue Anfrage über das Kontaktformular: Erika Muster', 2, 'Neue Anfrage\n\nName: Erika Muster\nFirma: Muster AG', { ungelesen: true });
   mail(clara, 'in', 'Re: Mietvertrag Entwurf', 1, 'Hallo Alex,\n\nzwei kleine Änderungen in Paragraf 3, sonst passt es.\n\nViele Grüße\nClara Probe', { ungelesen: true });
   mail(david, 'out', 'Entwurf Rahmenvertrag', 5, 'Hallo David,\n\nwie besprochen der Entwurf. Gib gern bis Freitag Bescheid.\n\nBeste Grüße\nAlex',
     { gmail_id: 'demo-verfolgt-1' });

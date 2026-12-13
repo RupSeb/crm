@@ -293,11 +293,12 @@ const remote = {
 // ---------------------------------------------------------------------------
 // Demo
 // ---------------------------------------------------------------------------
-const KEY = 'crm-demo-v14';
+const KEY = 'crm-demo-v15';
 const TABLES = ['projects', 'stages', 'organizations', 'persons', 'cards', 'notes', 'meetings', 'meeting_persons',
   'emails', 'email_persons', 'events', 'event_persons', 'card_shares', 'project_shares', 'card_events', 'card_seen',
   'nachfass_aus', 'nutzer_gesehen', 'nutzer_einstellungen', 'aktivitaeten', 'verkauf',
-  'kampagnen', 'kampagne_schritte', 'kampagne_kontakte', 'sperrliste', 'angeheftet', 'kampagne_versand', 'mail_vorlagen', 'meeting_transkripte'];
+  'kampagnen', 'kampagne_schritte', 'kampagne_kontakte', 'sperrliste', 'angeheftet', 'kampagne_versand', 'mail_vorlagen', 'meeting_transkripte',
+  'mail_ausschluss'];
 // Zum Ausprobieren der Gast-Ansicht: ?demo&gast in der Adresse
 const DEMO_GUEST = new URLSearchParams(location.search).has('gast');
 // Leser-Ansicht (48_leser.sql): ?demo&leser, bekommt wie in der Datenbank nur seine Kontakte und sonst nichts
@@ -590,6 +591,25 @@ const demo = {
       betroffen.forEach((c) => { c.archived = !!args.an; c.archiv_mit_projekt = !!args.an; logDemo(c.id, 'archiv', args.an ? 'ja' : 'nein'); });
       persist();
       return betroffen.length;
+    }
+    // Wie supabase/51_mail_ausschluss.sql
+    if (fn === 'mail_absender_ausschliessen') {
+      const s = state();
+      const e = String(args.p_eintrag || '').trim().toLowerCase();
+      if (!/^(@[^@\s]+\.[^@\s]+|[^@\s]+@[^@\s]+\.[^@\s]+)$/.test(e)) throw new Error('Bitte eine Mailadresse oder eine Domain wie @firma.de angeben');
+      const passt = (a) => { const x = String(a || '').toLowerCase(); return x === e || '@' + (x.split('@')[1] || '') === e; };
+      if (!s.mail_ausschluss.some((x) => x.eintrag === e)) { s.seq += 1; s.mail_ausschluss.push({ id: s.seq, owner: 'demo@beispiel.de', eintrag: e, created_at: now() }); }
+      const kandidaten = s.persons.filter((p) => (p.labels || []).includes('Aus E-Mail') && (p.emails || []).length && p.emails.every(passt)).map((p) => p.id);
+      const weg = new Set(s.emails.filter((m) => m.direction === 'in' && passt(m.from_email)
+        && !s.kampagne_kontakte.some((k) => k.antwort_email_id === m.id)).map((m) => m.id));
+      s.emails = s.emails.filter((m) => !weg.has(m.id));
+      s.email_persons = s.email_persons.filter((l) => !weg.has(l.email_id));
+      const haengt = (pid) => ['email_persons', 'cards', 'notes', 'aktivitaeten', 'meeting_persons', 'event_persons', 'kampagne_kontakte']
+        .some((t) => s[t].some((x) => x.person_id === pid));
+      const pWeg = new Set(kandidaten.filter((pid) => !haengt(pid)));
+      s.persons = s.persons.filter((p) => !pWeg.has(p.id));
+      persist();
+      return { eintrag: e, mails: weg.size, kontakte: pWeg.size };
     }
     if (fn === 'meine_google_konten') return DEMO_GUEST ? [] : demoKonten.map(copy);
     if (fn === 'google_konto_trennen') demoKonten = demoKonten.filter((k) => k.id !== args.kid);
