@@ -722,15 +722,15 @@ kbd {
   font-size: 13px; background: var(--hover); color: var(--muted);
 }
 .mail-dir.out { background: var(--accent-soft); color: var(--gold-l); }
-.mail-from { grid-area: from; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mail-from { grid-area: from; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mail-line { grid-area: line; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mail-subject { font-weight: 550; }
+.mail-subject { font-weight: 400; }
 .mail-snippet { color: var(--muted); }
 .mail-box {
   display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 5px; vertical-align: 1px;
   background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); font-size: 11px; line-height: 17px;
 }
-/* Neu seit dem letzten Blick ins Postfach: kräftiger und mit Punkt, wie ungelesen in Gmail */
+/* Ungelesen in Gmail und im CRM (v95): fett und mit farbigem Punkt wie in Gmail, Gelesenes steht seit v97 normal */
 .mail.neu .mail-from, .mail.neu .mail-subject { font-weight: 700; color: var(--text); }
 .mail.neu .mail-dir.in { background: var(--accent); color: var(--accent-ink); }
 .mail.neu .mail-date { color: var(--text); font-weight: 600; }

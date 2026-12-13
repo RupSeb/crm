@@ -2435,7 +2435,7 @@ function LabelFilter({ labels, value, onChange, suggestN }) {
     ${suggestN > 0 && html`<button class=${'chip toggle dashed' + (value === SUGGEST ? ' on' : '')}
       onClick=${() => onChange(value === SUGGEST ? '' : SUGGEST)}>${tr('Vorschlag offen')}<span class="chip-n">${suggestN}</span></button>`}
     ${labels.map(([l, n]) => html`<button key=${l} class=${'chip toggle' + (value === l ? ' on' : '')}
-      onClick=${() => onChange(value === l ? '' : l)}>${l}<span class="chip-n">${n}</span></button>`)}
+      onClick=${() => onChange(value === l ? '' : l)}>${l}${n ? html`<span class="chip-n">${n}</span>` : null}</button>`)}
   </div>`;
 }
 
@@ -6302,7 +6302,13 @@ function MailboxPage() {
   }, [neu]);
 
   // Für die Zähler je Postfach nur die kleinen Spalten aller Mails
-  useEffect(() => { db.list('emails', {}, 'mailbox,direction,in_inbox,ungelesen,im_crm_gelesen').then(setAll).catch(actions.fail); }, [reloadKey]);
+  useEffect(() => { db.list('emails', {}, 'id,mailbox,direction,in_inbox,ungelesen,im_crm_gelesen').then(setAll).catch(actions.fail); }, [reloadKey]);
+  // Hier geöffnet: die Zahl der Ungelesenen geht gleich mit herunter
+  useEffect(() => {
+    const gelesen = (e) => setAll((a) => a.map((m) => (m.id === e.detail ? { ...m, im_crm_gelesen: new Date().toISOString() } : m)));
+    window.addEventListener('crm-mail-gelesen', gelesen);
+    return () => window.removeEventListener('crm-mail-gelesen', gelesen);
+  }, []);
   // Ohne Antwort: kommt als Ganzes, gefiltert wird hier
   useEffect(() => {
     if (view !== 'offen') return;
@@ -6315,6 +6321,14 @@ function MailboxPage() {
     (view === 'offen' ? offenSichtbar : all.filter((m) => matchesView(m, view))).forEach((m) => n.set(m.mailbox, (n.get(m.mailbox) || 0) + 1));
     return [...n.entries()].sort((a, b) => b[1] - a[1]);
   }, [all, view, offenSichtbar]);
+  // Die Zahlen an den Postfächern und oben zählen nur Ungelesenes (v97), wie in Gmail. Bei „Ohne Antwort“ zählen sie
+  // die wartenden Mails. Die Reihenfolge der Postfächer richtet sich weiter nach der Menge, damit sie nicht springt.
+  const ungelesen = useMemo(() => {
+    const n = new Map();
+    all.forEach((m) => { if (matchesView(m, 'ungelesen')) n.set(m.mailbox, (n.get(m.mailbox) || 0) + 1); });
+    return n;
+  }, [all]);
+  const chips = view === 'offen' ? boxes : boxes.map(([b]) => [b, ungelesen.get(b) || 0]);
   // Suche erst nach einer kurzen Tipp-Pause abschicken
   useEffect(() => {
     const t = setTimeout(() => setText(q.trim()), 350);
@@ -6382,12 +6396,13 @@ function MailboxPage() {
 
   const t = text.toLowerCase();
   const list = view === 'offen' ? (offen === null ? null : offenSichtbar.filter((m) => (!box || m.mailbox === box) && mailMatches(m, t))) : mails;
-  const total = boxes.reduce((s, [, n]) => s + n, 0);
+  const total = chips.reduce((s, [, n]) => s + n, 0);
+  const kopfZahl = box ? chips.find(([b]) => b === box)?.[1] ?? (view === 'offen' ? 0 : ungelesen.get(box) || 0) : total;
   const empty = text || box ? tr('Keine passenden Mails.')
     : view === 'offen' ? tr('Keine offenen Mails. Alles, was du vor mehr als {NACHFASS_TAGE} Tagen geschrieben hast, hat eine Antwort bekommen oder ist ausgeblendet.', { NACHFASS_TAGE })
       : view === 'inbox' ? tr('Der Posteingang ist leer.') : view === 'ungelesen' ? tr('Alles gelesen.') : tr('Noch keine Mails. Sie kommen über den Abgleich aus den angebundenen Postfächern.');
   return html`<div class="page">
-    <${PageHead} title=${tr('Postfach')} count=${!text ? (box ? boxes.find(([b]) => b === box)?.[1] ?? 0 : total) : null}
+    <${PageHead} title=${tr('Postfach')} count=${!text && kopfZahl ? kopfZahl : null}
       action=${html`<a class="btn primary" href="#/mail/neu"><${Icon} n="mail" />${tr('Neue Mail')}</a>`} />
     <div class="toolbar wrap">
       <${SearchBox} value=${q} onInput=${setQ} placeholder=${tr('Betreff, Absender, Text')} />
@@ -6396,8 +6411,8 @@ function MailboxPage() {
           class=${'seg-btn' + (view === k ? ' on' : '')} onClick=${() => setView(k)}>${l}</button>`)}
       </div>
     </div>
-    ${boxes.length > 1 && html`<${LabelFilter} labels=${boxes} value=${box} onChange=${setBox} />`}
-    ${view === 'inbox' && html`<p class="muted small">${tr('Was in Gmail noch im Posteingang liegt. Fett sind Mails, die du weder in Gmail noch hier gelesen hast. Archivierte und in Ordner verschobene Mails stehen unter „Alle“.')}</p>`}
+    ${boxes.length > 1 && html`<${LabelFilter} labels=${chips} value=${box} onChange=${setBox} />`}
+    ${view === 'inbox' && html`<p class="muted small">${tr('Was in Gmail noch im Posteingang liegt. Fett sind Mails, die du weder in Gmail noch hier gelesen hast, und nur sie zählen die Zahlen an den Postfächern. Archivierte und in Ordner verschobene Mails stehen unter „Alle“.')}</p>`}
     ${view === 'ungelesen' && html`<p class="muted small">${tr('Was in Gmail im Posteingang noch ungelesen ist und du hier noch nicht geöffnet hast. Der Abgleich holt den Stand alle 5 Minuten. Öffnest du hier eine Mail, gilt sie im CRM als gelesen, in Gmail bleibt sie ungelesen.')}</p>`}
     ${view === 'offen' && html`<p class="muted small">${tr('Deine Mails der letzten 60 Tage, die älter als')} ${NACHFASS_TAGE} ${tr('Tage sind und auf die keiner der Empfänger geantwortet hat, egal in welches Postfach. „Braucht keine Antwort“ blendet eine Mail aus, bis du im selben Verlauf wieder schreibst.')}</p>`}
     ${list === null ? html`<p class="muted pad">${tr('Lädt …')}</p>`
@@ -6470,6 +6485,7 @@ function EmailItem({ mail: m, people = [], showBox = false, offen = null }) {
     if (!open && ungelesen) {
       setGelesen(true);
       db.update('emails', m.id, { im_crm_gelesen: new Date().toISOString() }).catch(() => {});
+      window.dispatchEvent(new CustomEvent('crm-mail-gelesen', { detail: m.id }));
     }
     if (!open && body === null) {
       try { setBody((await db.get('emails', m.id)).body || ''); } catch (e) { actions.fail(e); }
