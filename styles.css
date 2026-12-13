@@ -1426,6 +1426,16 @@ details.more[open] summary { margin-bottom: 12px; }
 .google-acc-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; flex: none; max-width: 55%; }
 .google-link { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; padding: 12px; border: 1px solid var(--gold); border-radius: 10px; background: var(--accent-soft); }
 .google-link p { margin: 0; }
+/* Alle Postfächer auf einmal freischalten (v99) */
+.google-alle-liste { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.google-alle-liste li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.google-alle-liste li.naechster { border-color: var(--accent); }
+.google-alle-liste li.fertig { color: var(--muted); }
+.google-alle-liste input { flex-basis: 100%; }
+.ga-adresse { font-size: 14px; word-break: break-all; }
+.ga-status { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--ok); }
+.ga-status .ico { width: 16px; height: 16px; }
 /* Mail schreiben */
 .mail-write { align-self: flex-start; }
 .field .mail-write { margin-top: 2px; }

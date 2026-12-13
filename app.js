@@ -2104,6 +2104,7 @@ function GoogleAccounts() {
   const [address, setAddress] = useState(session.user?.email || '');
   const [busy, setBusy] = useState(false);
   const [link, setLink] = useState(null);
+  const [alle, setAlle] = useState(null);
   const linkRef = useRef(null);
   // Der Link erscheint beim Postfach, und zwar sichtbar, damit klar ist, dass der Klick angekommen ist
   useEffect(() => { linkRef.current?.scrollIntoView({ block: 'nearest' }); }, [link]);
@@ -2134,6 +2135,7 @@ function GoogleAccounts() {
   // es keine neue Anmeldung mit Code, die den Claude-Connector trennen würde.
   async function incognito(addr = address.trim(), senden = false, zweck = '', kid = null) {
     setBusy(true);
+    setAlle(null);
     try {
       const url = await db.googleStart(addr, senden);
       const kopiert = await navigator.clipboard.writeText(url).then(() => true).catch(() => false);
@@ -2147,6 +2149,48 @@ function GoogleAccounts() {
     <p class="muted small">${tr('In Chrome ein Inkognito-Fenster öffnen (Strg+Umschalt+N), den Link einfügen, mit diesem Postfach anmelden und zustimmen. Danach kann das Fenster zu, auch wenn es die CRM-Anmeldung zeigt. Hier erscheint das Konto dann von selbst.')}</p>
     ${link.zweck === 'senden' && html`<p class="muted small">${tr('Bei Google steht dann zusätzlich, dass das CRM in deinem Namen Mails senden, Mails lesen, ändern und löschen sowie Termine in deinen Kalendern ändern darf. Verschickt, gelöscht oder archiviert wird trotzdem nur, was du hier selbst auslöst. Gelöschte Mails landen in Gmail im Papierkorb. Claude kann weder senden noch löschen.')}</p>`}
     ${link.zweck === 'lesen' && html`<p class="muted small">${tr('Danach hat das CRM für dieses Postfach wieder nur Leserechte.')}</p>`}
+  </div>`;
+
+  // Alle auf einmal freischalten (v99): ein Link je Postfach, dem noch Rechte fehlen. Jeder Link hat in google-abgleich
+  // seine eigene Anmeldung, sie gelten also nebeneinander, jeweils 15 Minuten. Abgehakt wird über die Liste, die sich
+  // beim Zurückkommen aus dem Inkognito-Fenster von selbst neu lädt.
+  const voll = (k) => k.darf_senden && k.darf_termine && k.darf_aendern;
+  const offen = (list || []).filter((k) => !voll(k));
+  const erledigt = (l) => { const k = (list || []).find((x) => x.id === l.kid); return !!k && voll(k); };
+  async function linkHolen(addr) { return { url: await db.googleStart(addr, true), zeit: Date.now() }; }
+  async function kopieren(l, auto = false) {
+    try {
+      // Kurz vor Ablauf lieber einen frischen Link holen, die Anmeldung bei Google braucht auch noch einen Moment
+      const frisch = Date.now() - l.zeit > 13 * 60_000 ? await linkHolen(l.address) : { url: l.url, zeit: l.zeit };
+      const ok = await navigator.clipboard.writeText(frisch.url).then(() => true).catch(() => false);
+      setAlle((cur) => cur && cur.map((x) => (x.kid === l.kid ? { ...x, ...frisch, kopiert: x.kopiert || ok, zeigen: !ok && !auto } : x)));
+      if (ok) actions.notify(tr('Link für {0} kopiert.', { 0: l.address }));
+    } catch (e) { actions.fail(e); }
+  }
+  async function alleHolen() {
+    setBusy(true);
+    setLink(null);
+    try {
+      const links = await Promise.all(offen.map(async (k) => ({ kid: k.id, address: k.address, ...(await linkHolen(k.address)) })));
+      setAlle(links);
+      await kopieren(links[0], true);
+    } catch (e) { actions.fail(e); } finally { setBusy(false); }
+  }
+  const naechster = alle?.find((l) => !erledigt(l));
+  const alleBlock = alle && html`<div class="google-link google-alle">
+    <strong>${naechster ? tr('Links für {0} Postfächer, je 15 Minuten gültig', { 0: alle.length }) : tr('Alle Postfächer sind freigeschaltet.')}</strong>
+    ${naechster && html`<p class="muted small">${tr('In Chrome ein Inkognito-Fenster öffnen (Strg+Umschalt+N) und die Links nacheinander dort einfügen. Bei jedem meldest du dich mit dem genannten Postfach an und stimmst zu. Das Fenster kann dazwischen offen bleiben. Nach jeder Zustimmung zeigt es die CRM-Anmeldung, die brauchst du dort nicht. Zurück im CRM wird das Postfach abgehakt, und der nächste Link ist dran.')}</p>
+      <p class="muted small">${tr('Bei Google steht dann zusätzlich, dass das CRM in deinem Namen Mails senden, Mails lesen, ändern und löschen sowie Termine in deinen Kalendern ändern darf. Verschickt, gelöscht oder archiviert wird trotzdem nur, was du hier selbst auslöst. Gelöschte Mails landen in Gmail im Papierkorb. Claude kann weder senden noch löschen.')}</p>`}
+    <ol class="google-alle-liste">${alle.map((l) => {
+      const ok = erledigt(l);
+      return html`<li key=${l.kid} class=${ok ? 'fertig' : l === naechster ? 'naechster' : ''}>
+        <span class="ga-adresse">${l.address}</span>
+        ${ok ? html`<span class="ga-status"><${Icon} n="check" />${tr('Freigeschaltet')}</span>`
+          : html`<button type="button" class=${'btn xs' + (l === naechster ? ' primary' : '')} onClick=${() => kopieren(l)}>${l.kopiert ? tr('Nochmal kopieren') : tr('Link kopieren')}</button>`}
+        ${l.zeigen && !ok && html`<input readonly value=${l.url} onFocus=${(e) => e.target.select()} />`}
+      </li>`;
+    })}</ol>
+    <div><button type="button" class="btn ghost xs" onClick=${() => setAlle(null)}>${naechster ? tr('Abbrechen') : tr('Schließen')}</button></div>
   </div>`;
   async function syncNow() {
     setBusy(true);
@@ -2170,6 +2214,7 @@ function GoogleAccounts() {
         <button type="button" class="btn ghost xs danger" onClick=${() => disconnect(k)}>${tr('Trennen')}</button>
       </div>
     </div>${link?.kid === k.id && linkBlock}<${WeitereKalender} konto=${k} onChange=${load} /></div>`)}
+    ${alleBlock || (offen.length > 1 && html`<div class="form-actions"><button type="button" class="btn" disabled=${busy} onClick=${alleHolen}>${tr('Alle {0} Postfächer freischalten', { 0: offen.length })}</button></div>`)}
     <p class="muted small">${tr('Verbinde dein Google-Konto, dann holt das CRM alle paar Minuten deine Mails (ohne Newsletter) und Termine, auch wenn kein Rechner läuft. Nur du siehst sie.')}</p>
     <label class="field"><span>${tr('Google-Adresse')}</span>
       <input type="email" value=${address} onInput=${(e) => setAddress(e.target.value)} /></label>

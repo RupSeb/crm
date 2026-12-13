@@ -564,6 +564,8 @@ let demoKonten = [
     ] },
   { id: 2, address: 'team@beispiel.de', status: 'ok', fehler: null, letzter_lauf: now(), mails: 0, termine: 0, darf_senden: false, darf_termine: false,
     kalender_an: [], kalender: [] },
+  { id: 3, address: 'vertrieb@beispiel.de', status: 'ok', fehler: null, letzter_lauf: now(), mails: 1, termine: 0, darf_senden: true, darf_termine: true, darf_aendern: false,
+    kalender_an: [], kalender: [] },
 ];
 
 const demo = {
@@ -684,7 +686,7 @@ const demo = {
   },
   // Postfächer und Senden: nur im Speicher dieses Tabs, verschickt wird nichts
   async googleStart(address, senden = false) {
-    demoKonten = demoKonten.map((k) => (k.address === address ? { ...k, darf_senden: senden, darf_termine: senden } : k));
+    demoKonten = demoKonten.map((k) => (k.address === address ? { ...k, darf_senden: senden, darf_termine: senden, darf_aendern: senden } : k));
     return location.href;
   },
   async googleSync() { return { ok: true }; },
