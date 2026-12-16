@@ -711,9 +711,10 @@ kbd {
 .mail { border-top: 1px solid var(--border); }
 /* Eine Zeile je Mail wie in Gmail: Richtung, Absender, Betreff mit Textanfang, Büroklammer, Datum rechts */
 .mail-row {
-  display: grid; grid-template-columns: 24px minmax(110px, 190px) minmax(0, 1fr) 18px minmax(56px, auto);
-  grid-template-areas: "dir from line clip end"; align-items: center; column-gap: 12px;
+  display: grid; grid-template-columns: 24px minmax(110px, 200px) minmax(0, 1fr) minmax(56px, auto);
+  grid-template-areas: "dir from line end" ". . files ."; align-items: center; column-gap: 12px;
   padding: 8px 8px; margin: 0 -8px; border-radius: 8px; cursor: pointer; font-size: 14px;
+  --gelesen: color-mix(in srgb, var(--text) 70%, var(--bg));
 }
 .mail-row:hover { background: var(--hover); }
 .mail-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -722,30 +723,48 @@ kbd {
   font-size: 13px; background: var(--hover); color: var(--muted);
 }
 .mail-dir.out { background: var(--accent-soft); color: var(--gold-l); }
-.mail-from { grid-area: from; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mail-from { grid-area: from; font-weight: 400; color: var(--gelesen); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mail-line { grid-area: line; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mail-subject { font-weight: 400; }
+.mail-subject { font-weight: 400; color: var(--gelesen); }
 .mail-snippet { color: var(--muted); }
 .mail-box {
   display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 5px; vertical-align: 1px;
   background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); font-size: 11px; line-height: 17px;
 }
-/* Ungelesen in Gmail und im CRM (v95): fett und mit farbigem Punkt wie in Gmail, Gelesenes steht seit v97 normal */
+/* Ungelesen in Gmail und im CRM (v95): fett und hell. Gelesenes steht seit v97 normal und seit v100 auch leiser,
+   wie in Gmail. Dazu ein Balken in der Akzentfarbe links, damit Ungelesenes auch beim schnellen Blick auffällt. */
 .mail.neu .mail-from, .mail.neu .mail-subject { font-weight: 700; color: var(--text); }
 .mail.neu .mail-dir.in { background: var(--accent); color: var(--accent-ink); }
-.mail.neu .mail-date { color: var(--text); font-weight: 600; }
+.mail.neu .mail-date { color: var(--text); font-weight: 700; }
+.mail.neu:not(.open) .mail-row { background: color-mix(in srgb, var(--text) 4%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
+.mail.neu:not(.open) .mail-row:hover { background: color-mix(in srgb, var(--text) 8%, transparent); }
+.mail.gewaehlt:not(.open) .mail-row { background: var(--accent-soft); }
+.mail.open .mail-from, .mail.open .mail-subject { color: var(--text); }
 /* Ohne Antwort: wie lange ich schon warte */
 .mail-wait {
   display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 5px; vertical-align: 1px;
   background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--text); font-size: 11px; font-weight: 600; line-height: 17px;
 }
-.mail-clip { grid-area: clip; display: inline-flex; color: var(--muted); }
-.mail-clip .ico { width: 15px; height: 15px; }
+/* Kästchen zum Auswählen (v100), an der Stelle des Richtungspfeils */
+.mail-check { grid-area: dir; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; cursor: pointer; }
+.mail-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+/* Anhänge als Felder unter der Zeile, wie in Gmail (v100) */
+.mail-chips { grid-area: files; display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; margin-top: 6px; }
+.mail-chip {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 220px; padding: 3px 10px 3px 8px; border-radius: 999px;
+  border: 1px solid var(--border-strong); background: transparent; color: var(--text); font: inherit; font-size: 12.5px; cursor: pointer;
+}
+.mail-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mail-chip .ico { width: 14px; height: 14px; flex: none; color: var(--danger); }
+.mail-chip:hover { border-color: var(--gold); background: var(--hover); }
+.mail-chip:disabled { color: var(--muted); cursor: default; }
+.mail-chip.mehr { cursor: default; color: var(--muted); }
 .mail-end { grid-area: end; display: flex; justify-content: flex-end; }
 .mail-date { font-size: 12.5px; color: var(--muted); white-space: nowrap; }
 .mail-actions { display: none; gap: 2px; }
 .mail-actions .icon-btn { width: 30px; height: 30px; }
 .mail-actions .icon-btn .ico { width: 16px; height: 16px; }
+.mail-actions-trenner { width: 1px; align-self: stretch; margin: 6px 4px; background: var(--border-strong); }
 @media (hover: hover) {
   .mail-row:hover .mail-actions { display: flex; }
   .mail-row:hover .mail-date:has(+ .mail-actions > *) { display: none; }
@@ -772,11 +791,11 @@ kbd {
 /* Schmal (Handy, Notizen-Spalte): zwei Zeilen wie die Gmail-App, Absender und Datum oben, darunter Betreff und Text */
 @container (max-width: 560px) {
   .mail-row {
-    grid-template-columns: 24px minmax(0, 1fr) auto; grid-template-areas: "dir from end" "dir line clip";
+    grid-template-columns: 24px minmax(0, 1fr) auto; grid-template-areas: "dir from end" "dir line line" ". files files";
     align-items: start; row-gap: 1px; padding: 9px 8px;
   }
   .mail-line { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 13.5px; }
-  .mail-clip { align-self: end; }
+  .mail-chip { max-width: 160px; }
   .mail-actions { display: none !important; }
   .mail-row:hover .mail-date { display: inline !important; }
 }
@@ -788,6 +807,18 @@ kbd {
 .mail-buttons.mail-verwalten { padding-top: 10px; border-top: 1px solid var(--border); }
 .mail-verwalten .btn { color: var(--muted); }
 /* Zweispaltig mit Lesebereich (v98), nur ab 900 Pixeln Breite */
+/* Leiste über der Liste wie in Gmail (v100): alle auswählen, Sammelaktionen, abgleichen, „1–50 von 58“ */
+.page.postfach-seite { max-width: 1480px; }
+.mail-leiste {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 40px; margin: 6px 0 2px; padding: 2px 0;
+}
+.mail-leiste .mail-check { margin-right: 4px; }
+.mail-leiste .btn .ico { width: 14px; height: 14px; }
+.mail-leiste .icon-btn .ico { width: 17px; height: 17px; }
+.ml-zahl { margin-right: 6px; font-size: 13.5px; font-weight: 600; }
+.ml-zaehler { margin-left: auto; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+.postfach .mail:first-child { border-top: 0; }
+.notes.mails.postfach { margin-top: 0; }
 .mail-darstellung .seg-btn { display: inline-flex; align-items: center; padding: 5px 9px; }
 .mail-darstellung .ico { width: 16px; height: 16px; }
 .mail-split { display: grid; grid-template-columns: minmax(280px, 380px) minmax(0, 1fr); gap: 16px; align-items: start; }
@@ -811,7 +842,8 @@ kbd {
 .mk-zeit { flex: none; color: var(--muted); font-size: 12px; }
 .mk-betreff { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
 .mk-text { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; color: var(--muted); font-size: 13px; line-height: 1.45; }
-.mail-karte.neu .mk-von, .mail-karte.neu .mk-betreff { font-weight: 700; }
+.mk-von, .mk-betreff { color: color-mix(in srgb, var(--text) 70%, var(--surface)); }
+.mail-karte.neu .mk-von, .mail-karte.neu .mk-betreff { font-weight: 700; color: var(--text); }
 .mail-karte.neu .mk-zeit { color: var(--text); font-weight: 600; }
 .mail-karte.neu .mk-von::before {
   content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: var(--accent); vertical-align: 1px;

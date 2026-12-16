@@ -363,6 +363,10 @@ const ICONS = {
   clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
   euro: '<path d="M17.5 6.5A7 7 0 007 12a7 7 0 0010.5 5.5M4.5 10.5h9M4.5 13.5h9"/>',
   note: '<path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
+
+  // Postfach im Gmail-Stil (v100): neu abgleichen und gelesener Umschlag
+  refresh: '<path d="M20 12a8 8 0 11-2.4-5.7L20 8.5"/><path d="M20 3.5v5h-5"/>',
+  'mail-offen': '<path d="M3.5 10l8.5-6 8.5 6v9a1.5 1.5 0 01-1.5 1.5H5A1.5 1.5 0 013.5 19z"/><path d="M3.5 10l8.5 5.5 8.5-5.5"/>',
 };
 function Icon({ n }) {
   return html`<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
@@ -6217,7 +6221,7 @@ function MeetingsPanel({ ids }) {
 // ---------------------------------------------------------------------------
 // E-Mails (kommen über tools/mail_abgleich.py aus den Postfächern)
 // ---------------------------------------------------------------------------
-const EMAIL_COLUMNS = 'id,thread_id,mailbox,gmail_id,direction,from_email,from_name,to_emails,cc_emails,subject,snippet,sent_at,attachments,created_at,ungelesen,im_crm_gelesen';
+const EMAIL_COLUMNS = 'id,thread_id,mailbox,gmail_id,direction,from_email,from_name,to_emails,cc_emails,subject,snippet,sent_at,attachments,created_at,ungelesen,im_crm_gelesen,in_inbox';
 
 // Datum wie in Gmail: heute die Uhrzeit, in diesem Jahr Tag und Monat, sonst das ganze Datum
 function mailDate(iso) {
@@ -6313,7 +6317,7 @@ const mailMatches = (m, t) => !t || ['subject', 'from_name', 'from_email', 'snip
   || (m.to_emails || []).some((a) => a.toLowerCase().includes(t));
 
 function MailboxPage() {
-  const { actions, idx, users, me, postfach_neu: neu } = useApp();
+  const { actions, idx, users, me, postfach_neu: neu, isGuest, isLeser } = useApp();
   const [box, setBox] = useStored('crm-postfach-box', '');
   const [view, setView] = useStored('crm-postfach-ansicht', 'inbox');
   const [q, setQ] = useStored('crm-postfach-q', '');
@@ -6334,6 +6338,12 @@ function MailboxPage() {
   const spalten = layout === 'spalten' && breit;
   const [sel, setSel] = useState(null);
   const selIdx = useRef(-1);
+  // Auswahl mehrerer Mails wie in Gmail (v100): Kästchen vorne, Umschalt-Klick wählt einen Bereich
+  const [auswahl, setAuswahl] = useState(() => new Set());
+  const letzteWahl = useRef(null);
+  const [sammelBusy, setSammelBusy] = useState(false);
+  const [abgleich, setAbgleich] = useState(false);
+  const konten = useGoogleKonten();
 
   // Postfach gilt als gesehen, die Zahl in der Navigation geht auf null. Kommen bei offenem Postfach
   // neue Mails dazu (Zahl wird alle 5 Minuten geholt), lädt die Liste neu und die Zahl geht wieder auf null.
@@ -6491,12 +6501,54 @@ function MailboxPage() {
   }
   const selMail = spalten && list ? list.find((m) => m.id === sel) : null;
   const offenFuer = (m) => (view === 'offen' ? { onAus: () => keineAntwort(m) } : null);
+
+  // Auswahl: andere Ansicht leert sie, verschwundene Mails fallen heraus
+  useEffect(() => { setAuswahl(new Set()); letzteWahl.current = null; }, [view, box, text, layout]);
+  useEffect(() => {
+    if (!list) return;
+    setAuswahl((s) => {
+      if (!s.size) return s;
+      const da = new Set(list.map((m) => m.id));
+      const n = new Set([...s].filter((id) => da.has(id)));
+      return n.size === s.size ? s : n;
+    });
+  }, [list]);
+  const waehlbar = !spalten && !isGuest && !isLeser && list?.length > 0;
+  function umschalten(m, e) {
+    const an = !auswahl.has(m.id);
+    const n = new Set(auswahl);
+    const a = e.shiftKey && letzteWahl.current != null ? list.findIndex((x) => x.id === letzteWahl.current) : -1;
+    const b = list.findIndex((x) => x.id === m.id);
+    if (a >= 0 && b >= 0) {
+      for (let i = Math.min(a, b); i <= Math.max(a, b); i++) { if (an) n.add(list[i].id); else n.delete(list[i].id); }
+    } else if (an) n.add(m.id); else n.delete(m.id);
+    letzteWahl.current = m.id;
+    setAuswahl(n);
+  }
+  const gewaehlt = (list || []).filter((m) => auswahl.has(m.id));
+  const alleAn = waehlbar && gewaehlt.length === list.length;
+  const teilweise = gewaehlt.length > 0 && !alleAn;
+  const sArchiv = gewaehlt.filter((m) => (m.in_inbox ?? m.direction !== 'out') && darfAendern(konten, m.mailbox));
+  const sUngelesen = gewaehlt.filter(istUngelesen);
+  const sGelesen = gewaehlt.filter((m) => m.direction === 'in' && !istUngelesen(m) && darfAendern(konten, m.mailbox));
+  async function sammel(f, ms) {
+    setSammelBusy(true);
+    try { await f(ms, actions); setAuswahl(new Set()); } catch (e) { actions.fail(e); } finally { setSammelBusy(false); }
+  }
+  async function jetztAbgleichen() {
+    setAbgleich(true);
+    try { await db.googleSync(); setReloadKey((k) => k + 1); } catch (e) { actions.fail(e); } finally { setAbgleich(false); }
+  }
+  // Zähler wie in Gmail: „1–50 von 58“, bei der Suche nur die Treffer
+  const gesamt = view === 'offen' ? list?.length : all.filter((m) => (!box || m.mailbox === box) && matchesView(m, view)).length;
+  const zaehler = !list?.length ? '' : text ? (more ? tr('{0}+ Treffer', { 0: list.length }) : tr('{0} Treffer', { 0: list.length }))
+    : tr('1–{0} von {1}', { 0: list.length, 1: Math.max(gesamt, list.length) });
   const total = chips.reduce((s, [, n]) => s + n, 0);
   const kopfZahl = box ? chips.find(([b]) => b === box)?.[1] ?? (view === 'offen' ? 0 : ungelesen.get(box) || 0) : total;
   const empty = text || box ? tr('Keine passenden Mails.')
     : view === 'offen' ? tr('Keine offenen Mails. Alles, was du vor mehr als {NACHFASS_TAGE} Tagen geschrieben hast, hat eine Antwort bekommen oder ist ausgeblendet.', { NACHFASS_TAGE })
       : view === 'inbox' ? tr('Der Posteingang ist leer.') : view === 'ungelesen' ? tr('Alles gelesen.') : tr('Noch keine Mails. Sie kommen über den Abgleich aus den angebundenen Postfächern.');
-  return html`<div class="page">
+  return html`<div class="page postfach-seite">
     <${PageHead} title=${tr('Postfach')} count=${!text && kopfZahl ? kopfZahl : null}
       action=${html`<a class="btn primary" href="#/mail/neu"><${Icon} n="mail" />${tr('Neue Mail')}</a>`} />
     <div class="toolbar wrap">
@@ -6516,6 +6568,24 @@ function MailboxPage() {
     ${view === 'inbox' && html`<p class="muted small">${tr('Was in Gmail noch im Posteingang liegt. Fett sind Mails, die du weder in Gmail noch hier gelesen hast, und nur sie zählen die Zahlen an den Postfächern. Archivierte und in Ordner verschobene Mails stehen unter „Alle“.')}</p>`}
     ${view === 'ungelesen' && html`<p class="muted small">${tr('Was in Gmail im Posteingang noch ungelesen ist und du hier noch nicht geöffnet hast. Der Abgleich holt den Stand alle 5 Minuten. Öffnest du hier eine Mail, gilt sie als gelesen, in Gmail aber nur, wenn das Postfach in den Einstellungen zum Löschen und Archivieren freigegeben ist.')}</p>`}
     ${view === 'offen' && html`<p class="muted small">${tr('Deine Mails der letzten 60 Tage, die älter als')} ${NACHFASS_TAGE} ${tr('Tage sind und auf die keiner der Empfänger geantwortet hat, egal in welches Postfach. „Braucht keine Antwort“ blendet eine Mail aus, bis du im selben Verlauf wieder schreibst.')}</p>`}
+    ${list !== null && list.length > 0 && html`<div class=${'mail-leiste' + (gewaehlt.length ? ' aktiv' : '')}>
+      ${waehlbar && html`<label class="mail-check" title=${alleAn ? tr('Auswahl aufheben') : tr('Alle auswählen')}>
+        <input type="checkbox" checked=${alleAn} ref=${(el) => { if (el) el.indeterminate = teilweise; }}
+          onChange=${() => setAuswahl(alleAn || teilweise ? new Set() : new Set(list.map((m) => m.id)))}
+          aria-label=${alleAn || teilweise ? tr('Auswahl aufheben') : tr('Alle auswählen')} /></label>`}
+      ${gewaehlt.length > 0 ? html`
+        <span class="ml-zahl">${tr('{0} ausgewählt', { 0: gewaehlt.length })}</span>
+        ${sArchiv.length > 0 && html`<button type="button" class="btn sm ghost" disabled=${sammelBusy} onClick=${() => sammel(mailSammel.archivieren, sArchiv)}
+          title=${sArchiv.length < gewaehlt.length ? tr('Nur {0} davon lassen sich archivieren', { 0: sArchiv.length }) : null}><${Icon} n="archiv" />${tr('Archivieren')}</button>`}
+        <button type="button" class="btn sm ghost" disabled=${sammelBusy} onClick=${() => sammel(mailSammel.loeschen, gewaehlt)}><${Icon} n="trash" />${tr('Löschen')}</button>
+        ${sUngelesen.length > 0 && html`<button type="button" class="btn sm ghost" disabled=${sammelBusy} onClick=${() => sammel(mailSammel.gelesen, sUngelesen)}><${Icon} n="mail-offen" />${tr('Als gelesen markieren')}</button>`}
+        ${sGelesen.length > 0 && html`<button type="button" class="btn sm ghost" disabled=${sammelBusy} onClick=${() => sammel(mailSammel.ungelesen, sGelesen)}><${Icon} n="mail" />${tr('Als ungelesen markieren')}</button>`}
+        ${sammelBusy && html`<span class="muted small">${tr('Wird erledigt …')}</span>`}`
+    : konten.length > 0 && html`<button type="button" class="icon-btn" disabled=${abgleich} onClick=${jetztAbgleichen}
+          title=${tr('Jetzt mit Gmail abgleichen')} aria-label=${tr('Jetzt mit Gmail abgleichen')}><${Icon} n="refresh" /></button>
+        ${abgleich && html`<span class="muted small">${tr('Gleicht ab …')}</span>`}`}
+      <span class="ml-zaehler">${zaehler}</span>
+    </div>`}
     ${list === null ? html`<p class="muted pad">${tr('Lädt …')}</p>`
     : list.length === 0 ? html`<p class="muted pad">${empty}</p>`
     : spalten ? html`<div class="mail-split">
@@ -6529,7 +6599,7 @@ function MailboxPage() {
       </div>`
     : html`<section class="notes mails postfach">
         ${list.map((m) => html`<${EmailItem} key=${m.id} mail=${m} people=${people.get(m.id)} showBox=${!box && boxes.length > 1}
-          offen=${offenFuer(m)} />`)}
+          offen=${offenFuer(m)} auswahl=${waehlbar ? { an: auswahl.has(m.id), umschalten: (e) => umschalten(m, e) } : null} />`)}
       </section>`}
     ${!spalten && view !== 'offen' && more && mails?.length > 0 && html`<button class="btn ghost full" disabled=${busy} onClick=${older}>${busy ? tr('Lädt …') : tr('Ältere laden')}</button>`}
   </div>`;
@@ -6634,26 +6704,134 @@ const mailAktionen = {
   // Löschen: in Gmail in den Papierkorb (mit dem Recht), im CRM weg. mail_geloescht hält die Mail aus dem Abgleich heraus.
   async loeschen(m, actions) {
     try {
-      const voll = await db.get('emails', m.id);
-      const links = await db.listIn('email_persons', 'email_id', [m.id], 'person_id');
-      const r = await mailGmail(m.id, 'papierkorb');
-      const grab = await db.insert('mail_geloescht', { mailbox: voll.mailbox, gmail_id: voll.gmail_id || null, message_id: voll.message_id || null })
-        .catch(() => null);
-      await db.remove('emails', m.id);
-      window.dispatchEvent(new CustomEvent('crm-mail-weg', { detail: m.id }));
-      actions.notify(r.gmail ? tr('Gelöscht. In Gmail liegt die Mail im Papierkorb.') : tr('Aus dem CRM gelöscht. In Gmail liegt die Mail weiter, bis du das Postfach in den Einstellungen zum Löschen freigibst.'), async () => {
+      const x = await mailLoeschenEins(m);
+      actions.notify(x.gmail ? tr('Gelöscht. In Gmail liegt die Mail im Papierkorb.') : tr('Aus dem CRM gelöscht. In Gmail liegt die Mail weiter, bis du das Postfach in den Einstellungen zum Löschen freigibst.'), async () => {
         try {
-          const { snippet, ...zeile } = voll;
-          await db.insert('emails', zeile);
-          for (const l of links) await db.insert('email_persons', { email_id: voll.id, person_id: l.person_id });
-          if (grab) await db.remove('mail_geloescht', grab.id);
-          if (r.gmail) await mailGmail(voll.id, 'zurueck');
-          window.dispatchEvent(new CustomEvent('crm-mail-da', { detail: voll.id }));
+          await mailZurueckholen(x);
+          window.dispatchEvent(new CustomEvent('crm-mail-da', { detail: x.voll.id }));
         } catch (e) { actions.fail(e); }
       }, tr('Rückgängig'));
     } catch (e) { actions.fail(e); }
   },
 };
+
+// Eine Mail löschen, ohne Meldung. Gibt zurück, was „Rückgängig“ zum Wiederherstellen braucht.
+async function mailLoeschenEins(m) {
+  const voll = await db.get('emails', m.id);
+  const links = await db.listIn('email_persons', 'email_id', [m.id], 'person_id');
+  const r = await mailGmail(m.id, 'papierkorb');
+  const grab = await db.insert('mail_geloescht', { mailbox: voll.mailbox, gmail_id: voll.gmail_id || null, message_id: voll.message_id || null })
+    .catch(() => null);
+  await db.remove('emails', m.id);
+  window.dispatchEvent(new CustomEvent('crm-mail-weg', { detail: m.id }));
+  return { voll, links, grab, gmail: !!r.gmail };
+}
+async function mailZurueckholen(x) {
+  const { snippet, ...zeile } = x.voll;
+  await db.insert('emails', zeile);
+  for (const l of x.links) await db.insert('email_persons', { email_id: x.voll.id, person_id: l.person_id });
+  if (x.grab) await db.remove('mail_geloescht', x.grab.id);
+  if (x.gmail) await mailGmail(x.voll.id, 'zurueck');
+}
+
+// Mehrere Mails mit derselben Aktion, vier gleichzeitig. Fehler einzelner Mails halten die übrigen nicht auf.
+async function jeMail(liste, f, parallel = 4) {
+  const out = [];
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(parallel, liste.length) }, async () => {
+    while (i < liste.length) {
+      const m = liste[i++];
+      try { out.push({ m, r: await f(m) }); } catch (e) { out.push({ m, fehler: e }); }
+    }
+  }));
+  return out;
+}
+const istUngelesen = (m) => m.direction === 'in' && !!m.ungelesen && !m.im_crm_gelesen;
+
+// Sammelaktionen für die Auswahl im Postfach (v100), je eine Meldung für alle
+const mailSammel = {
+  async loeschen(ms, actions) {
+    const erg = await jeMail(ms, mailLoeschenEins);
+    const ok = erg.filter((e) => e.r).map((e) => e.r);
+    const fehler = erg.length - ok.length;
+    if (fehler) actions.fail(new Error(tr('{0} Mails ließen sich nicht löschen.', { 0: fehler })));
+    if (!ok.length) return;
+    const gmail = ok.filter((x) => x.gmail).length;
+    const text = gmail === ok.length ? tr('{0} Mails gelöscht. In Gmail liegen sie im Papierkorb.', { 0: ok.length })
+      : gmail === 0 ? tr('{0} Mails aus dem CRM gelöscht. In Gmail liegen sie weiter, bis du die Postfächer in den Einstellungen zum Löschen freigibst.', { 0: ok.length })
+        : tr('{0} Mails gelöscht. Aus Postfächern ohne Freigabe liegen sie in Gmail weiter.', { 0: ok.length });
+    actions.notify(ok.length === 1 ? (gmail ? tr('Gelöscht. In Gmail liegt die Mail im Papierkorb.') : tr('Aus dem CRM gelöscht. In Gmail liegt die Mail weiter, bis du das Postfach in den Einstellungen zum Löschen freigibst.')) : text, async () => {
+      const zurueck = await jeMail(ok, mailZurueckholen);
+      if (zurueck.some((z) => z.fehler)) actions.fail(new Error(tr('Nicht alle Mails ließen sich zurückholen.')));
+      window.dispatchEvent(new CustomEvent('crm-mail-da', { detail: null }));
+    }, tr('Rückgängig'));
+  },
+  async archivieren(ms, actions) {
+    const erg = await jeMail(ms, async (m) => {
+      const r = await mailGmail(m.id, 'archiv');
+      if (!r.gmail) throw new Error('gmail');
+      await db.update('emails', m.id, { in_inbox: false });
+      mailGeaendert(m.id, { in_inbox: false });
+      return m;
+    });
+    const ok = erg.filter((e) => e.r).map((e) => e.r);
+    if (ok.length < erg.length) actions.fail(new Error(tr('Bei {0} Mails hat Gmail das Archivieren abgelehnt. Gib die Postfächer in den Einstellungen neu frei.', { 0: erg.length - ok.length })));
+    if (!ok.length) return;
+    actions.notify(ok.length === 1 ? tr('Archiviert.') : tr('{0} Mails archiviert.', { 0: ok.length }), async () => {
+      await jeMail(ok, async (m) => {
+        await mailGmail(m.id, 'posteingang');
+        await db.update('emails', m.id, { in_inbox: true });
+      });
+      window.dispatchEvent(new CustomEvent('crm-mail-da', { detail: null }));
+    }, tr('Rückgängig'));
+  },
+  async gelesen(ms) {
+    await jeMail(ms.filter(istUngelesen), async (m) => mailAktionen.gelesen(m));
+  },
+  async ungelesen(ms, actions) {
+    await jeMail(ms.filter((m) => m.direction === 'in' && !istUngelesen(m)), (m) => mailAktionen.ungelesen(m, actions));
+  },
+};
+
+// Anhang aus Gmail holen (google-abgleich, /anhang-link). PDF, Bilder und Text zeigt der Browser im neuen Fenster,
+// das Fenster muss sofort aufgehen, sonst blockt es das iPhone nach dem Warten auf den Link. Der Rest wird geladen.
+async function anhangOeffnen(m, name, i, actions) {
+  const files = m.attachments || [];
+  const zeigen = /\.(pdf|png|jpe?g|gif|webp|txt)$/i.test(name);
+  const w = zeigen ? window.open('', '_blank') : null;
+  try {
+    const nr = files.slice(0, i).filter((x) => x === name).length;
+    const { url } = await db.mailAnhang(m.id, name, nr);
+    if (w) { w.location.href = url; } else if (zeigen) { location.href = url; } else {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = name;
+      a.rel = 'noopener';
+      document.body.append(a);
+      a.click();
+      a.remove();
+    }
+  } catch (e) { if (w) w.close(); actions.fail(e); }
+}
+
+// Anhänge als kleine Felder unter der Zeile, wie in Gmail (v100). Höchstens drei, der Rest als „+2“.
+function AnhangChips({ m }) {
+  const { actions } = useApp();
+  const [busy, setBusy] = useState(null);
+  const files = m.attachments || [];
+  if (!files.length) return null;
+  const zeigen = files.slice(0, 3);
+  async function auf(e, f, i) {
+    e.stopPropagation();
+    setBusy(i);
+    try { await anhangOeffnen(m, f, i, actions); } finally { setBusy(null); }
+  }
+  return html`<span class="mail-chips">
+    ${zeigen.map((f, i) => html`<button type="button" key=${f + i} class="mail-chip" disabled=${busy === i} title=${tr('{f} öffnen', { f })}
+      onClick=${(e) => auf(e, f, i)}><${Icon} n="file" /><span>${busy === i ? tr('Öffnet …') : f}</span></button>`)}
+    ${files.length > 3 && html`<span class="mail-chip mehr" title=${files.slice(3).join(', ')}>+${files.length - 3}</span>`}
+  </span>`;
+}
 
 // Kurzangaben einer Mail für Zeile und Karte
 function mailKurz(m, people = []) {
@@ -6666,7 +6844,8 @@ function mailKurz(m, people = []) {
   return { out, to, who, snippet };
 }
 
-function EmailItem({ mail, people = [], showBox = false, offen = null }) {
+// auswahl (nur im Postfach, v100): { an, umschalten(e) } für das Kästchen vorne, statt des Richtungspfeils
+function EmailItem({ mail, people = [], showBox = false, offen = null, auswahl = null }) {
   const { actions, isGuest, isLeser } = useApp();
   const { mail: m, weg, ungelesen } = useMail(mail);
   const konten = useGoogleKonten();
@@ -6686,13 +6865,19 @@ function EmailItem({ mail, people = [], showBox = false, offen = null }) {
   const taskHref = person ? `#/karte/neu?kontakt=${person.id}&titel=${encodeURIComponent(m.subject || '')}` : null;
   const files = m.attachments || [];
   const mitglied = !isGuest && !isLeser;
-  const archivBar = mitglied && (m.in_inbox ?? !out) && darfAendern(konten, m.mailbox);
+  const recht = darfAendern(konten, m.mailbox);
+  const archivBar = mitglied && (m.in_inbox ?? !out) && recht;
+  // Gelesen geht immer (im CRM, mit Recht auch in Gmail), ungelesen nur mit Recht, sonst setzt der Abgleich es zurück
+  const leseKnopf = mitglied && !out && (ungelesen || recht);
   const stopp = (f) => (e) => { e.stopPropagation(); f(); };
   if (weg) return null;
-  return html`<article class=${'mail' + (open ? ' open' : '') + (ungelesen ? ' neu' : '')}>
+  return html`<article class=${'mail' + (open ? ' open' : '') + (ungelesen ? ' neu' : '') + (auswahl?.an ? ' gewaehlt' : '')}>
     <div class="mail-row" role="button" tabindex="0" aria-expanded=${open} onClick=${toggle}
       onKeyDown=${(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggle(); } }}>
-      <span class=${'mail-dir ' + (out ? 'out' : 'in')} title=${out ? tr('Gesendet') : ungelesen ? tr('Ungelesen') : tr('Empfangen')}>${out ? '↗' : '↘'}</span>
+      ${auswahl ? html`<label class="mail-check" onClick=${(e) => e.stopPropagation()}>
+          <input type="checkbox" checked=${auswahl.an} onClick=${(e) => { e.stopPropagation(); auswahl.umschalten(e); }}
+            aria-label=${tr('{0} auswählen', { 0: m.subject || tr('(ohne Betreff)') })} /></label>`
+    : html`<span class=${'mail-dir ' + (out ? 'out' : 'in')} title=${out ? tr('Gesendet') : ungelesen ? tr('Ungelesen') : tr('Empfangen')}>${out ? '↗' : '↘'}</span>`}
       <span class="mail-from">${who}</span>
       <span class="mail-line">
         ${offen && html`<span class="mail-wait" title=${tr('So lange wartest du schon auf eine Antwort')}>${tr('seit')} ${wartet === 1 ? tr('1 Tag') : tr('{wartet} Tagen', { wartet })}</span>`}
@@ -6702,18 +6887,21 @@ function EmailItem({ mail, people = [], showBox = false, offen = null }) {
         <span class="mail-subject">${m.subject || tr('(ohne Betreff)')}</span>
         ${snippet && html`<span class="mail-snippet"> – ${snippet}</span>`}
       </span>
-      <span class="mail-clip">${files.length > 0 && html`<span title=${files.join(', ')}><${Icon} n="clip" /></span>`}</span>
+      ${!open && files.length > 0 && html`<${AnhangChips} m=${m} />`}
       <span class="mail-end">
         <span class="mail-date" title=${fullDate(m.sent_at)}>${mailDate(m.sent_at)}</span>
         <span class="mail-actions" onClick=${(e) => e.stopPropagation()}>
+          ${archivBar && html`<button type="button" class="icon-btn sm" onClick=${stopp(() => mailAktionen.archivieren(m, actions))} title=${tr('Archivieren')} aria-label=${tr('Archivieren')}><${Icon} n="archiv" /></button>`}
+          ${mitglied && html`<button type="button" class="icon-btn sm" onClick=${stopp(() => mailAktionen.loeschen(m, actions))} title=${tr('Löschen')} aria-label=${tr('Löschen')}><${Icon} n="trash" /></button>`}
+          ${leseKnopf && html`<button type="button" class="icon-btn sm" onClick=${stopp(() => (ungelesen ? mailAktionen.gelesen(m) : mailAktionen.ungelesen(m, actions)))}
+            title=${ungelesen ? tr('Als gelesen markieren') : tr('Als ungelesen markieren')} aria-label=${ungelesen ? tr('Als gelesen markieren') : tr('Als ungelesen markieren')}><${Icon} n=${ungelesen ? 'mail-offen' : 'mail'} /></button>`}
+          ${(archivBar || mitglied || leseKnopf) && html`<span class="mail-actions-trenner" aria-hidden="true"></span>`}
           ${kannSenden ? html`<a class="icon-btn sm" href=${replyHref} title=${tr('Antworten')} aria-label=${tr('Antworten')}><${Icon} n="reply" /></a>`
     : gmailUrl && html`<a class="icon-btn sm" href=${gmailUrl} target="_blank" rel="noopener" title=${tr('In Gmail öffnen und antworten')} aria-label=${tr('In Gmail antworten')}><${Icon} n="reply" /></a>`}
           ${taskHref && html`<a class="icon-btn sm" href=${taskHref} title=${tr('Deal mit {name} anlegen', { name: person.name })} aria-label=${tr('Deal anlegen')}><${Icon} n="board" /></a>`}
           ${person && html`<a class="icon-btn sm" href=${`#/termin/neu?gast=${person.id}`} title=${tr('Termin mit {name}', { name: person.name })} aria-label=${tr('Termin einladen')}><${Icon} n="calendar" /></a>`}
           ${person && html`<a class="icon-btn sm" href=${`#/kontakt/${person.id}`} title=${tr('Kontakt {name} öffnen', { name: person.name })} aria-label=${tr('Kontakt öffnen')}><${Icon} n="person" /></a>`}
           ${offen && html`<button type="button" class="icon-btn sm" onClick=${ausBtn} title=${tr('Braucht keine Antwort, ausblenden')} aria-label=${tr('Braucht keine Antwort')}><${Icon} n="check" /></button>`}
-          ${archivBar && html`<button type="button" class="icon-btn sm" onClick=${stopp(() => mailAktionen.archivieren(m, actions))} title=${tr('Archivieren')} aria-label=${tr('Archivieren')}><${Icon} n="archiv" /></button>`}
-          ${mitglied && html`<button type="button" class="icon-btn sm" onClick=${stopp(() => mailAktionen.loeschen(m, actions))} title=${tr('Löschen')} aria-label=${tr('Löschen')}><${Icon} n="trash" /></button>`}
           <${ClaudeButton} prompt=${claudeAsk.mail(m)} cls="icon-btn sm" label="" />
         </span>
       </span>
@@ -6768,25 +6956,9 @@ function MailInhalt({ m, people = [], offen = null, kopf = false }) {
     if (!v || v === 'cancel') return;
     try { await actions.absenderAusschliessen(v); } catch { /* Meldung kommt über fail */ }
   }
-  // Anhang aus Gmail holen (google-abgleich, /anhang-link). PDF, Bilder und Text zeigt der Browser im neuen Fenster,
-  // das Fenster muss sofort aufgehen, sonst blockt es das iPhone nach dem Warten auf den Link. Der Rest wird geladen.
   async function openFile(name, i) {
-    const zeigen = /\.(pdf|png|jpe?g|gif|webp|txt)$/i.test(name);
-    const w = zeigen ? window.open('', '_blank') : null;
     setFileBusy(i);
-    try {
-      const nr = files.slice(0, i).filter((x) => x === name).length;
-      const { url } = await db.mailAnhang(m.id, name, nr);
-      if (w) { w.location.href = url; } else if (zeigen) { location.href = url; } else {
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = name;
-        a.rel = 'noopener';
-        document.body.append(a);
-        a.click();
-        a.remove();
-      }
-    } catch (e) { if (w) w.close(); actions.fail(e); } finally { setFileBusy(null); }
+    try { await anhangOeffnen(m, name, i, actions); } finally { setFileBusy(null); }
   }
   const von = m.from_name ? `${m.from_name} <${m.from_email}>` : m.from_email;
   return html`
