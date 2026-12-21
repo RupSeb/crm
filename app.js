@@ -357,6 +357,7 @@ const ICONS = {
   more: '<circle cx="12" cy="5.5" r=".9"/><circle cx="12" cy="12" r=".9"/><circle cx="12" cy="18.5" r=".9"/>',
   archiv: '<rect x="3.5" y="4.5" width="17" height="4" rx="1"/><path d="M5 8.5v10a1.5 1.5 0 001.5 1.5h11a1.5 1.5 0 001.5-1.5v-10M10 12.5h4"/>',
   send: '<path d="M21 3L10.5 13.5"/><path d="M21 3l-6.5 18-4-7.5-7.5-4z"/>',
+  fitness: '<path d="M6.5 6.5v11M17.5 6.5v11M3.5 9v6M20.5 9v6M6.5 12h11"/>',
   sales: '<path d="M4 20h16"/><path d="M5 15.5l4.5-4.5 3.5 3.5 6-6.5"/><path d="M15 8h4v4"/>',
   // Deal-Fenster (v89)
   tag: '<path d="M3.5 12.5V4.5a1 1 0 011-1h8l8 8-9 9z"/><circle cx="8" cy="8" r="1.3"/>',
@@ -668,19 +669,22 @@ const TABS = [
   ['meetings', tr('Meetings'), 'mic', '#/meetings'],
   ['kontakte', tr('Kontakte'), 'person', '#/kontakte'],
   ['firmen', tr('Firmen'), 'building', '#/firmen'],
+  ['fitness', tr('Fitness'), 'fitness', '#/fitness'],
 ];
 // Am Handy stehen unten nur diese vier, alles andere unter „Mehr“ (v75)
 const TABS_HANDY = ['heute', 'board', 'kalender', 'postfach'];
 const TAB_OF = {
   heute: 'heute', board: 'board', karte: 'board', sales: 'sales', postfach: 'postfach', kalender: 'kalender', termin: 'kalender',
   meetings: 'meetings', meeting: 'meetings', kontakte: 'kontakte', kontakt: 'kontakte', firmen: 'firmen', firma: 'firmen',
-  kampagnen: 'kampagnen', kampagne: 'kampagnen',
+  kampagnen: 'kampagnen', kampagne: 'kampagnen', fitness: 'fitness',
 };
 // Seitenleiste am Computer (v88, Entwurf vom 06.12.2026): ersetzt die Reiter oben. Jede Pipeline steht einzeln darin,
 // mit ihrer Farbe und der Zahl offener Deals. Zwischen 761 und 1100 Pixeln Breite bleiben nur die Symbole stehen.
 // Am Handy bleibt es wie bisher: oben Logo und Lupe, unten die Leiste mit „Mehr“.
 const SB_HAUPT = ['heute', 'postfach', 'kalender', 'meetings', 'sales', 'kampagnen'];
 const SB_DATEN = ['kontakte', 'firmen'];
+// Privat (60_fitness.sql), jeder Login sieht nur seine eigenen Einträge
+const SB_PRIVAT = ['fitness'];
 const IST_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
 const sucheOeffnen = () => dispatchEvent(new CustomEvent('crm-suche'));
 function Sidebar({ tabs, tab, navCount, boardProjekt }) {
@@ -729,7 +733,9 @@ function Sidebar({ tabs, tab, navCount, boardProjekt }) {
             ${n > 0 && html`<span class="sb-n">${n}</span>`}</a>`;
         })}
         <div class="sb-label"><span class="sb-t">${tr('Daten')}</span></div>
-        ${reiter(SB_DATEN)}`}
+        ${reiter(SB_DATEN)}
+        <div class="sb-label"><span class="sb-t">${tr('Privat')}</span></div>
+        ${reiter(SB_PRIVAT)}`}
     </nav>
     <div class="sb-fuss">
       <${Avatar} name=${ich} />
@@ -1397,6 +1403,7 @@ function Main({ session }) {
       case 'kontakt': return html`<${PersonPage} key=${'p' + id} person=${idx.person.get(Number(id))} />`;
       case 'firmen': return html`<${OrgsList} />`;
       case 'firma': return html`<${OrgPage} key=${'o' + id} org=${idx.org.get(Number(id))} />`;
+      case 'fitness': return html`<${FitnessPage} />`;
       default: return html`<${Overview} />`;
     }
   };
@@ -3206,6 +3213,252 @@ function TodoRow({ card, waiting, follow, noProject, answer }) {
       </div>`}
     </div>
     <${AktAnruf} akt=${naechste} />
+  </div>`;
+}
+
+// ---------------------------------------------------------------------------
+// Fitness (privat, 60_fitness.sql): Training grob nach der Einheit eintragen, Körpergewicht wöchentlich.
+// Nur der eigene Login sieht die Zeilen (owner = my_email()), getrennt von den Geschäftsdaten.
+// ---------------------------------------------------------------------------
+// Gespeichert wird immer der deutsche Schlüssel, übersetzt nur die Anzeige. Sonst passen Einträge nach einem Sprachwechsel nicht mehr zusammen.
+const FIT_ARTEN = [['Oberkörper', tr('Oberkörper')], ['Unterkörper', tr('Unterkörper')], ['Ganzkörper', tr('Ganzkörper')],
+  ['Zuhause', tr('Zuhause')], ['Sonstiges', tr('Sonstiges')]];
+const FIT_GEFUEHL = [['gut', tr('Gut')], ['mittel', tr('Mittel')], ['platt', tr('Platt')]];
+const fitArt = (a) => (FIT_ARTEN.find(([k]) => k === a) || [])[1] || a;
+const fitLeer = () => ({ name: '', gewicht: '', wdh: '' });
+const fitText = (v) => String(v ?? '').trim();
+// „80“, „82,5“ und „80 kg“ sind gültig, alles andere ergibt null
+const fitKg = (v) => {
+  const m = fitText(v).match(/^(\d+(?:[.,]\d+)?)\s*(?:kg)?$/i);
+  return m ? Number(m[1].replace(',', '.')) : null;
+};
+const fitZahl = (n) => (n == null ? '–' : n.toLocaleString(locale(), { maximumFractionDigits: 1 }));
+const fitDatum = (d) => new Date(d + 'T12:00:00').toLocaleDateString(locale(), { weekday: 'short', day: 'numeric', month: 'short' });
+const fitTag = (d) => new Date(d + 'T12:00:00').toLocaleDateString(locale(), { day: 'numeric', month: 'short' });
+// Montag der Woche als Text, damit man Einheiten je Woche zählen kann
+function fitWoche(d) {
+  const t = new Date(d + 'T12:00:00');
+  t.setDate(t.getDate() - ((t.getDay() + 6) % 7));
+  return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+}
+
+// Kleine Linie ohne Achsen für den Verlauf
+function FitLinie({ werte }) {
+  if (werte.length < 2) return null;
+  const min = Math.min(...werte), max = Math.max(...werte);
+  const span = max - min || 1;
+  const pts = werte.map((v, i) => `${(i / (werte.length - 1)) * 100},${28 - ((v - min) / span) * 24}`).join(' ');
+  return html`<svg class="fit-linie" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true">
+    <polyline points=${pts} fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round" /></svg>`;
+}
+
+function FitnessPage() {
+  const [einheiten, setEinheiten] = useState(null);
+  const [koerper, setKoerper] = useState([]);
+  const [fehler, setFehler] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [offen, setOffen] = useState(false);
+  // Leeres Datum heißt „heute“. So bleibt kein altes Datum stehen, wenn die Seite tagelang offen ist.
+  const [datum, setDatum] = useState('');
+  const [art, setArt] = useState('');
+  const [uebungen, setUebungen] = useState([fitLeer()]);
+  const [gefuehl, setGefuehl] = useState('');
+  const [notiz, setNotiz] = useState('');
+  const [kgDatum, setKgDatum] = useState('');
+  const [kg, setKg] = useState('');
+  const [kgFehler, setKgFehler] = useState('');
+  const heute = todayStr();
+
+  async function laden() {
+    try {
+      const [e, k] = await Promise.all([db.list('fitness_einheiten'), db.list('fitness_koerper')]);
+      setEinheiten(e.sort((a, b) => b.datum.localeCompare(a.datum) || b.id - a.id));
+      setKoerper(k.sort((a, b) => a.datum.localeCompare(b.datum)));
+    } catch (err) {
+      setFehler(friendly(err));
+      setEinheiten([]);
+    }
+  }
+  useEffect(() => { laden(); }, []);
+
+  const liste = einheiten || [];
+  // Übungen der letzten Einheit derselben Art vorschlagen, dann muss man meist nur das Gewicht anpassen
+  function artWaehlen(a) {
+    setArt(a);
+    const leer = uebungen.every((u) => !fitText(u.name) && !fitText(u.gewicht) && !fitText(u.wdh));
+    const letzte = liste.find((e) => e.art === a && (e.uebungen || []).length);
+    if (leer && letzte) {
+      setUebungen(letzte.uebungen.map((u) => ({
+        name: u.name || '', gewicht: u.gewicht == null ? '' : u.gewicht.toLocaleString(locale(), { useGrouping: false }), wdh: u.wdh || '',
+      })));
+    }
+  }
+  const setU = (i, feld, v) => setUebungen((l) => l.map((u, j) => (j === i ? { ...u, [feld]: v } : u)));
+  const alleNamen = useMemo(() => [...new Set(liste.flatMap((e) => (e.uebungen || []).map((u) => u.name)).filter(Boolean))].sort(), [einheiten]);
+
+  function zuruecksetzen() {
+    setDatum(''); setArt(''); setUebungen([fitLeer()]); setGefuehl(''); setNotiz(''); setOffen(false); setFehler('');
+  }
+  async function speichern(ev) {
+    ev.preventDefault();
+    if (!art) { setFehler(tr('Bitte wähle, was du trainiert hast.')); return; }
+    // Ganz leere Zeilen fallen weg. Bei halb ausgefüllten nachfragen, statt etwas still zu verwerfen.
+    const voll = uebungen.filter((u) => fitText(u.name) || fitText(u.gewicht) || fitText(u.wdh));
+    if (voll.some((u) => !fitText(u.name))) { setFehler(tr('Bei einer Übung fehlt der Name.')); return; }
+    const falsch = voll.find((u) => fitText(u.gewicht) && fitKg(u.gewicht) == null);
+    if (falsch) { setFehler(tr('Das Gewicht bei „{0}“ bitte als Zahl eintragen, zum Beispiel 82,5.', { 0: fitText(falsch.name) })); return; }
+    setBusy(true); setFehler('');
+    try {
+      const row = {
+        datum: datum || todayStr(), art, gefuehl: gefuehl || null, notiz: notiz.trim() || null,
+        uebungen: voll.map((u) => ({ name: fitText(u.name), gewicht: fitKg(u.gewicht), wdh: fitText(u.wdh) })),
+      };
+      const neu = await db.insert('fitness_einheiten', row);
+      setEinheiten((l) => [neu, ...(l || [])].sort((a, b) => b.datum.localeCompare(a.datum) || b.id - a.id));
+      zuruecksetzen();
+    } catch (err) { setFehler(friendly(err)); }
+    setBusy(false);
+  }
+  async function loeschen(e) {
+    if (!confirm(tr('Diese Einheit vom {0} löschen?', { 0: fitDatum(e.datum) }))) return;
+    try {
+      await db.remove('fitness_einheiten', e.id);
+      setEinheiten((l) => l.filter((x) => x.id !== e.id));
+    } catch (err) { setFehler(friendly(err)); }
+  }
+  async function gewichtSpeichern(ev) {
+    ev.preventDefault();
+    const n = fitKg(kg);
+    if (n == null || n < 30 || n > 250) { setKgFehler(tr('Bitte ein Gewicht in kg eintragen.')); return; }
+    setKgFehler('');
+    try {
+      const r = await db.upsert('fitness_koerper', { datum: kgDatum || todayStr(), gewicht: n }, 'owner,datum');
+      setKoerper((l) => [...l.filter((x) => x.datum !== r.datum), r].sort((a, b) => a.datum.localeCompare(b.datum)));
+      setKg(''); setKgDatum('');
+    } catch (err) { setKgFehler(friendly(err)); }
+  }
+
+  // Kennzahlen
+  const dieseWoche = liste.filter((e) => fitWoche(e.datum) === fitWoche(heute)).length;
+  const vor28 = addDays(heute, -27);
+  const in4Wochen = liste.filter((e) => e.datum >= vor28).length;
+  const kgWerte = koerper.filter((k) => k.gewicht != null);
+  // Vergleich mit der letzten Messung, die mindestens vier Wochen vor der neuesten liegt. Das Datum steht dabei.
+  const kgLetzte = kgWerte[kgWerte.length - 1];
+  const kgJetzt = kgLetzte ? Number(kgLetzte.gewicht) : null;
+  const kgFrueher = kgLetzte && kgWerte.filter((k) => k.datum <= addDays(kgLetzte.datum, -28)).pop();
+  const kgDiff = kgFrueher ? kgJetzt - Number(kgFrueher.gewicht) : null;
+
+  // Fortschritt je Übung: höchstes Gewicht je Einheit, älteste zuerst
+  const fortschritt = useMemo(() => {
+    const m = new Map();
+    for (const e of [...liste].reverse()) {
+      for (const u of e.uebungen || []) {
+        if (!u.name || u.gewicht == null) continue;
+        const l = m.get(u.name) || [];
+        const last = l[l.length - 1];
+        if (last && last.datum === e.datum) last.kg = Math.max(last.kg, u.gewicht);
+        else l.push({ datum: e.datum, kg: u.gewicht });
+        m.set(u.name, l);
+      }
+    }
+    return [...m.entries()].map(([name, l]) => ({ name, l, letzte: l[l.length - 1].datum }))
+      .sort((a, b) => b.l.length - a.l.length || b.letzte.localeCompare(a.letzte)).slice(0, 8);
+  }, [einheiten]);
+
+  if (!einheiten) return html`<div class="page"><${PageHead} title=${tr('Fitness')} /><p class="muted">${tr('Lädt …')}</p></div>`;
+
+  return html`<div class="page fitness-page">
+    <${PageHead} title=${tr('Fitness')} action=${!offen && html`<button type="button" class="btn primary" onClick=${() => setOffen(true)}>
+      <${Icon} n="plus" /> ${tr('Training eintragen')}</button>`} />
+    <p class="muted small fit-privat"><${Icon} n="lock" /> ${tr('Nur für dich sichtbar.')}</p>
+    ${fehler && !offen && html`<p class="form-error fit-fehler" role="alert">${fehler}</p>`}
+
+    <div class="sales-kpis fit-kpis">
+      <div class="kpi"><span class="kpi-label">${tr('Diese Woche')}</span><b class="kpi-num">${dieseWoche}</b>
+        <span class="kpi-sub">${dieseWoche === 1 ? tr('Einheit') : tr('Einheiten')}</span></div>
+      <div class="kpi"><span class="kpi-label">${tr('Letzte 4 Wochen')}</span><b class="kpi-num">${fitZahl(in4Wochen / 4)}</b>
+        <span class="kpi-sub">${tr('Einheiten pro Woche')}</span></div>
+      <div class="kpi"><span class="kpi-label">${tr('Gewicht')}</span><b class="kpi-num">${kgJetzt == null ? '–' : `${fitZahl(kgJetzt)} kg`}</b>
+        <span class="kpi-sub">${kgDiff == null ? tr('Noch kein Vergleich') : tr('{0} kg seit {1}', { 0: (kgDiff > 0 ? '+' : '') + fitZahl(kgDiff), 1: fitTag(kgFrueher.datum) })}</span></div>
+      <div class="kpi"><span class="kpi-label">${tr('Zuletzt')}</span><b class="kpi-num fit-klein">${liste[0] ? fitDatum(liste[0].datum) : '–'}</b>
+        <span class="kpi-sub">${liste[0] ? fitArt(liste[0].art) : tr('Noch nichts eingetragen')}</span></div>
+    </div>
+
+    ${offen && html`<form class="tile fit-form" onSubmit=${speichern}>
+      <h2>${tr('Training eintragen')}</h2>
+      <label class="field"><span>${tr('Datum')}</span><input type="date" value=${datum || heute} max=${heute} onInput=${(e) => setDatum(e.target.value)} /></label>
+      <div class="field"><span>${tr('Was')}</span>
+        <div class="seg wrap">${FIT_ARTEN.map(([k, l]) => html`<button type="button" key=${k} class=${'btn sm' + (art === k ? ' primary' : ' ghost')}
+          aria-pressed=${art === k} onClick=${() => artWaehlen(k)}>${l}</button>`)}</div></div>
+      <div class="field"><span>${tr('Übungen')}</span>
+        <datalist id="fit-namen">${alleNamen.map((n) => html`<option key=${n} value=${n} />`)}</datalist>
+        ${/* Enter in einem Feld soll kein halb ausgefülltes Training speichern */''}
+        <div class="fit-uebungen" onKeyDown=${(e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault(); }}>
+          ${uebungen.map((u, i) => html`<div class="fit-u" key=${i}>
+            <input class="fit-u-name" list="fit-namen" placeholder=${tr('Übung, z. B. Bankdrücken')} aria-label=${tr('Übung')} value=${u.name} onInput=${(e) => setU(i, 'name', e.target.value)} />
+            <input class="fit-u-kg" inputmode="decimal" placeholder="kg" aria-label=${tr('Gewicht in kg')} value=${u.gewicht} onInput=${(e) => setU(i, 'gewicht', e.target.value)} />
+            <input class="fit-u-wdh" placeholder="3x8" aria-label=${tr('Sätze und Wiederholungen')} value=${u.wdh} onInput=${(e) => setU(i, 'wdh', e.target.value)} />
+            <button type="button" class="icon-btn" aria-label=${tr('Übung entfernen')} title=${tr('Übung entfernen')}
+              onClick=${() => setUebungen((l) => (l.length > 1 ? l.filter((_, j) => j !== i) : [fitLeer()]))}><${Icon} n="close" /></button>
+          </div>`)}
+        </div>
+        <button type="button" class="btn link sm" onClick=${() => setUebungen((l) => [...l, fitLeer()])}>+ ${tr('Übung')}</button>
+      </div>
+      <div class="field"><span>${tr('Gefühl')}</span>
+        <div class="seg">${FIT_GEFUEHL.map(([k, l]) => html`<button type="button" key=${k} class=${'btn sm' + (gefuehl === k ? ' primary' : ' ghost')}
+          aria-pressed=${gefuehl === k} onClick=${() => setGefuehl(gefuehl === k ? '' : k)}>${l}</button>`)}</div></div>
+      <label class="field"><span>${tr('Notiz')}</span><input value=${notiz} placeholder=${tr('optional')} onInput=${(e) => setNotiz(e.target.value)} /></label>
+      ${fehler && html`<p class="form-error fit-fehler" role="alert">${fehler}</p>`}
+      <div class="form-actions">
+        <button type="button" class="btn ghost" onClick=${zuruecksetzen}>${tr('Abbrechen')}</button>
+        <button class="btn primary" disabled=${busy}>${busy ? tr('Einen Moment …') : tr('Speichern')}</button>
+      </div>
+    </form>`}
+
+    <div class="sales-grid fit-grid">
+      <section class="tile">
+        <h2>${tr('Verlauf')} <span class="count">${liste.length}</span></h2>
+        ${liste.length === 0 && html`<p class="muted small">${tr('Noch keine Einheit. Tipp nach dem Training auf „Training eintragen“, das dauert eine Minute.')}</p>`}
+        ${liste.slice(0, 30).map((e) => html`<div class="fit-eintrag" key=${e.id}>
+          <div class="fit-e-kopf">
+            <b>${fitDatum(e.datum)}</b><span class="fit-e-art">${fitArt(e.art)}</span>
+            ${e.gefuehl && html`<span class=${'fit-gefuehl ' + e.gefuehl}>${(FIT_GEFUEHL.find(([k]) => k === e.gefuehl) || [])[1]}</span>`}
+            <button type="button" class="icon-btn fit-e-weg" aria-label=${tr('Löschen')} title=${tr('Löschen')} onClick=${() => loeschen(e)}><${Icon} n="trash" /></button>
+          </div>
+          ${(e.uebungen || []).length > 0 && html`<ul class="fit-e-liste">${e.uebungen.map((u, i) => html`<li key=${i}>
+            <span>${u.name}</span><span class="muted">${[u.gewicht != null && `${fitZahl(u.gewicht)} kg`, u.wdh].filter(Boolean).join(' · ')}</span></li>`)}</ul>`}
+          ${e.notiz && html`<p class="muted small">${e.notiz}</p>`}
+        </div>`)}
+      </section>
+      <div class="sales-side">
+        <section class="tile">
+          <h2>${tr('Körpergewicht')}</h2>
+          <form class="fit-kg-form" onSubmit=${gewichtSpeichern}>
+            <input type="date" value=${kgDatum || heute} max=${heute} onInput=${(e) => setKgDatum(e.target.value)} aria-label=${tr('Datum')} />
+            <input inputmode="decimal" placeholder="kg" value=${kg} onInput=${(e) => setKg(e.target.value)} aria-label=${tr('Gewicht in kg')} />
+            <button class="btn primary sm">${tr('Speichern')}</button>
+          </form>
+          ${kgFehler && html`<p class="form-error fit-fehler" role="alert">${kgFehler}</p>`}
+          ${kgWerte.length >= 2 && html`<div class="fit-kg-linie"><${FitLinie} werte=${kgWerte.slice(-26).map((k) => Number(k.gewicht))} /></div>`}
+          ${kgWerte.slice(-5).reverse().map((k) => html`<div class="fit-kg-zeile" key=${k.id}><span>${fitDatum(k.datum)}</span><b>${fitZahl(Number(k.gewicht))} kg</b></div>`)}
+          ${kgWerte.length === 0 && html`<p class="muted small">${tr('Einmal pro Woche reicht, am besten morgens.')}</p>`}
+        </section>
+        <section class="tile">
+          <h2>${tr('Fortschritt je Übung')}</h2>
+          ${fortschritt.length === 0 && html`<p class="muted small">${tr('Erscheint, sobald du Übungen mit Gewicht einträgst.')}</p>`}
+          ${fortschritt.map((f) => {
+            const erst = f.l[0].kg, jetzt = f.l[f.l.length - 1].kg;
+            const d = jetzt - erst;
+            return html`<div class="fit-fort" key=${f.name}>
+              <div class="fit-fort-kopf"><span>${f.name}</span><b>${fitZahl(jetzt)} kg</b></div>
+              <div class="fit-fort-unter"><${FitLinie} werte=${f.l.slice(-20).map((x) => x.kg)} />
+                <span class=${'fit-diff' + (d > 0 ? ' plus' : d < 0 ? ' minus' : '')}>${f.l.length < 2 ? tr('erster Wert') : `${d > 0 ? '+' : ''}${fitZahl(d)} kg`}</span></div>
+            </div>`;
+          })}
+        </section>
+      </div>
+    </div>
   </div>`;
 }
 

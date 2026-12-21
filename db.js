@@ -302,7 +302,7 @@ const TABLES = ['projects', 'stages', 'organizations', 'persons', 'cards', 'note
   'emails', 'email_persons', 'events', 'event_persons', 'card_shares', 'project_shares', 'card_events', 'card_seen',
   'nachfass_aus', 'nutzer_gesehen', 'nutzer_einstellungen', 'aktivitaeten', 'verkauf',
   'kampagnen', 'kampagne_schritte', 'kampagne_kontakte', 'sperrliste', 'angeheftet', 'kampagne_versand', 'mail_vorlagen', 'meeting_transkripte',
-  'mail_ausschluss', 'mail_geloescht'];
+  'mail_ausschluss', 'mail_geloescht', 'fitness_einheiten', 'fitness_koerper'];
 // Zum Ausprobieren der Gast-Ansicht: ?demo&gast in der Adresse
 const DEMO_GUEST = new URLSearchParams(location.search).has('gast');
 // Leser-Ansicht (48_leser.sql): ?demo&leser, bekommt wie in der Datenbank nur seine Kontakte und sonst nichts
