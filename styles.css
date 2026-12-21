@@ -2202,3 +2202,22 @@ h2.deal-titel { padding-left: 0; margin-left: 0; width: 100%; }
   .fit-u .icon-btn { grid-column: 3; grid-row: 1; }
   .fit-u + .fit-u { margin-top: 6px; }
 }
+
+/* Ernährung und Gesundheit (privat, 61_ernaehrung_gesundheit.sql) */
+.fit-kpis.drei { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.sales-side > .fit-form, .fit-grid > .fit-form { margin-bottom: 0; }
+.privat-zeile { display: flex; align-items: center; gap: 10px; padding: 8px 0; }
+.privat-zeile + .privat-zeile { border-top: 1px solid var(--border); }
+.privat-zeile > div { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.privat-zeile > .muted { white-space: nowrap; font-size: 14px; }
+.privat-page .seg.wrap { margin-left: -4px; }
+.trink-datum { margin-left: auto; padding: 6px 10px; font: inherit; font-size: 16px; font-weight: 400; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+.trink-knopf { width: 44px; height: 40px; font-size: 20px; line-height: 1; border: 1px solid var(--border); border-radius: 10px; }
+.trink-knopf.plus { color: var(--accent); }
+.trink-knopf:disabled { opacity: 0.35; cursor: default; }
+.trink-n { min-width: 24px; text-align: center; font-variant-numeric: tabular-nums; }
+.trink-tag { margin: 4px 0 0; }
+@media (max-width: 760px) {
+  .fit-kpis.drei { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fit-kpis.drei .kpi:first-child { grid-column: 1 / -1; }
+}

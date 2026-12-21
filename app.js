@@ -357,6 +357,8 @@ const ICONS = {
   more: '<circle cx="12" cy="5.5" r=".9"/><circle cx="12" cy="12" r=".9"/><circle cx="12" cy="18.5" r=".9"/>',
   archiv: '<rect x="3.5" y="4.5" width="17" height="4" rx="1"/><path d="M5 8.5v10a1.5 1.5 0 001.5 1.5h11a1.5 1.5 0 001.5-1.5v-10M10 12.5h4"/>',
   send: '<path d="M21 3L10.5 13.5"/><path d="M21 3l-6.5 18-4-7.5-7.5-4z"/>',
+  essen: '<path d="M7 3.5v17M4.5 3.5V8a2.5 2.5 0 005 0V3.5M16.5 20.5v-7M16.5 13.5c-2 0-3-2-3-5s1.5-5 3-5z"/>',
+  herz: '<path d="M12 20s-7.5-4.6-7.5-10.2A4.1 4.1 0 0112 7.4a4.1 4.1 0 017.5 2.4C19.5 15.4 12 20 12 20z"/>',
   fitness: '<path d="M6.5 6.5v11M17.5 6.5v11M3.5 9v6M20.5 9v6M6.5 12h11"/>',
   sales: '<path d="M4 20h16"/><path d="M5 15.5l4.5-4.5 3.5 3.5 6-6.5"/><path d="M15 8h4v4"/>',
   // Deal-Fenster (v89)
@@ -669,22 +671,25 @@ const TABS = [
   ['meetings', tr('Meetings'), 'mic', '#/meetings'],
   ['kontakte', tr('Kontakte'), 'person', '#/kontakte'],
   ['firmen', tr('Firmen'), 'building', '#/firmen'],
-  ['fitness', tr('Fitness'), 'fitness', '#/fitness'],
+  ['training', tr('Training'), 'fitness', '#/training'],
+  ['ernaehrung', tr('Ernährung'), 'essen', '#/ernaehrung'],
+  ['gesundheit', tr('Gesundheit'), 'herz', '#/gesundheit'],
 ];
 // Am Handy stehen unten nur diese vier, alles andere unter „Mehr“ (v75)
 const TABS_HANDY = ['heute', 'board', 'kalender', 'postfach'];
 const TAB_OF = {
   heute: 'heute', board: 'board', karte: 'board', sales: 'sales', postfach: 'postfach', kalender: 'kalender', termin: 'kalender',
   meetings: 'meetings', meeting: 'meetings', kontakte: 'kontakte', kontakt: 'kontakte', firmen: 'firmen', firma: 'firmen',
-  kampagnen: 'kampagnen', kampagne: 'kampagnen', fitness: 'fitness',
+  kampagnen: 'kampagnen', kampagne: 'kampagnen',
+  training: 'training', fitness: 'training', ernaehrung: 'ernaehrung', gesundheit: 'gesundheit',
 };
 // Seitenleiste am Computer (v88, Entwurf vom 06.12.2026): ersetzt die Reiter oben. Jede Pipeline steht einzeln darin,
 // mit ihrer Farbe und der Zahl offener Deals. Zwischen 761 und 1100 Pixeln Breite bleiben nur die Symbole stehen.
 // Am Handy bleibt es wie bisher: oben Logo und Lupe, unten die Leiste mit „Mehr“.
 const SB_HAUPT = ['heute', 'postfach', 'kalender', 'meetings', 'sales', 'kampagnen'];
 const SB_DATEN = ['kontakte', 'firmen'];
-// Privat (60_fitness.sql), jeder Login sieht nur seine eigenen Einträge
-const SB_PRIVAT = ['fitness'];
+// Privat (60_fitness.sql, 61_ernaehrung_gesundheit.sql), jeder Login sieht nur seine eigenen Einträge
+const SB_PRIVAT = ['training', 'ernaehrung', 'gesundheit'];
 const IST_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
 const sucheOeffnen = () => dispatchEvent(new CustomEvent('crm-suche'));
 function Sidebar({ tabs, tab, navCount, boardProjekt }) {
@@ -1403,7 +1408,10 @@ function Main({ session }) {
       case 'kontakt': return html`<${PersonPage} key=${'p' + id} person=${idx.person.get(Number(id))} />`;
       case 'firmen': return html`<${OrgsList} />`;
       case 'firma': return html`<${OrgPage} key=${'o' + id} org=${idx.org.get(Number(id))} />`;
-      case 'fitness': return html`<${FitnessPage} />`;
+      case 'training':
+      case 'fitness': return html`<${FitnessPage} />`; // alter Link aus v101
+      case 'ernaehrung': return html`<${ErnaehrungPage} />`;
+      case 'gesundheit': return html`<${GesundheitPage} />`;
       default: return html`<${Overview} />`;
     }
   };
@@ -3217,7 +3225,7 @@ function TodoRow({ card, waiting, follow, noProject, answer }) {
 }
 
 // ---------------------------------------------------------------------------
-// Fitness (privat, 60_fitness.sql): Training grob nach der Einheit eintragen, Körpergewicht wöchentlich.
+// Training (privat, 60_fitness.sql, in v101 noch „Fitness“): grob nach der Einheit eintragen, Körpergewicht wöchentlich.
 // Nur der eigene Login sieht die Zeilen (owner = my_email()), getrennt von den Geschäftsdaten.
 // ---------------------------------------------------------------------------
 // Gespeichert wird immer der deutsche Schlüssel, übersetzt nur die Anzeige. Sonst passen Einträge nach einem Sprachwechsel nicht mehr zusammen.
@@ -3366,10 +3374,10 @@ function FitnessPage() {
       .sort((a, b) => b.l.length - a.l.length || b.letzte.localeCompare(a.letzte)).slice(0, 8);
   }, [einheiten]);
 
-  if (!einheiten) return html`<div class="page"><${PageHead} title=${tr('Fitness')} /><p class="muted">${tr('Lädt …')}</p></div>`;
+  if (!einheiten) return html`<div class="page"><${PageHead} title=${tr('Training')} /><p class="muted">${tr('Lädt …')}</p></div>`;
 
   return html`<div class="page fitness-page">
-    <${PageHead} title=${tr('Fitness')} action=${!offen && html`<button type="button" class="btn primary" onClick=${() => setOffen(true)}>
+    <${PageHead} title=${tr('Training')} action=${!offen && html`<button type="button" class="btn primary" onClick=${() => setOffen(true)}>
       <${Icon} n="plus" /> ${tr('Training eintragen')}</button>`} />
     <p class="muted small fit-privat"><${Icon} n="lock" /> ${tr('Nur für dich sichtbar.')}</p>
     ${fehler && !offen && html`<p class="form-error fit-fehler" role="alert">${fehler}</p>`}
@@ -3456,6 +3464,330 @@ function FitnessPage() {
                 <span class=${'fit-diff' + (d > 0 ? ' plus' : d < 0 ? ' minus' : '')}>${f.l.length < 2 ? tr('erster Wert') : `${d > 0 ? '+' : ''}${fitZahl(d)} kg`}</span></div>
             </div>`;
           })}
+        </section>
+      </div>
+    </div>
+  </div>`;
+}
+
+// ---------------------------------------------------------------------------
+// Ernährung und Gesundheit (privat, 61_ernaehrung_gesundheit.sql), Aufbau wie beim Training
+// ---------------------------------------------------------------------------
+// Lädt eine private Tabelle und hält die Liste aktuell. ordnung sortiert die neuesten Einträge nach oben.
+function usePrivat(tabelle, ordnung) {
+  const [zeilen, setZeilen] = useState(null);
+  const [fehler, setFehler] = useState('');
+  useEffect(() => {
+    db.list(tabelle).then((l) => setZeilen(l.sort(ordnung)), (e) => { setFehler(friendly(e)); setZeilen([]); });
+  }, []);
+  // Beide geben true zurück, wenn es geklappt hat
+  async function anlegen(row) {
+    setFehler('');
+    try {
+      const neu = await db.insert(tabelle, row);
+      setZeilen((l) => [neu, ...(l || [])].sort(ordnung));
+      return true;
+    } catch (e) { setFehler(friendly(e)); return false; }
+  }
+  async function loeschen(id, frage) {
+    if (frage && !confirm(frage)) return false;
+    try {
+      await db.remove(tabelle, id);
+      setZeilen((l) => l.filter((x) => x.id !== id));
+      return true;
+    } catch (e) { setFehler(friendly(e)); return false; }
+  }
+  return { zeilen, fehler, setFehler, anlegen, loeschen };
+}
+const Auswahl = ({ liste, wert, onWahl }) => html`<div class="seg wrap">${liste.map(([k, l]) => html`<button type="button" key=${k}
+  class=${'btn sm' + (wert === k ? ' primary' : ' ghost')} aria-pressed=${wert === k} onClick=${() => onWahl(k)}>${l}</button>`)}</div>`;
+const Loeschknopf = ({ onClick }) => html`<button type="button" class="icon-btn fit-e-weg" aria-label=${tr('Löschen')} title=${tr('Löschen')}
+  onClick=${onClick}><${Icon} n="trash" /></button>`;
+const NurFuerDich = () => html`<p class="muted small fit-privat"><${Icon} n="lock" /> ${tr('Nur für dich sichtbar.')}</p>`;
+const PrivatLaedt = ({ title }) => html`<div class="page"><${PageHead} title=${title} /><p class="muted">${tr('Lädt …')}</p></div>`;
+
+const MAHLZEITEN = [['fruehstueck', tr('Frühstück')], ['mittag', tr('Mittagessen')], ['abend', tr('Abendessen')], ['snack', tr('Snack')]];
+const MZ_RANG = Object.fromEntries(MAHLZEITEN.map(([k], i) => [k, i]));
+const MZ_NAME = Object.fromEntries(MAHLZEITEN);
+// Vorschlag nach der Uhrzeit
+function mahlzeitJetzt() {
+  const h = new Date().getHours();
+  return h < 11 ? 'fruehstueck' : h < 15 ? 'mittag' : h < 17 ? 'snack' : 'abend';
+}
+// „35“, „35,5“ und „35 g“ sind gültig, alles andere ergibt null
+const eiweissZahl = (v) => {
+  const m = fitText(v).match(/^(\d{1,3}(?:[.,]\d+)?)\s*g?$/i);
+  return m ? Number(m[1].replace(',', '.')) : null;
+};
+const eiweissSumme = (l) => {
+  const mit = l.filter((x) => x.eiweiss != null);
+  return mit.length ? mit.reduce((s, x) => s + Number(x.eiweiss), 0) : null;
+};
+
+// Trinken (62_trinken.sql): eine Zeile je Glas oder Tasse, die Menge ist ein üblicher Richtwert
+const GETRAENKE = [['wasser', tr('Wasser'), 250], ['kaffee', tr('Kaffee'), 150], ['tee', tr('Tee'), 250], ['sonstiges', tr('Sonstiges'), 250]];
+const literText = (l) => tr('{0} l', { 0: (l.reduce((s, x) => s + x.ml, 0) / 1000).toLocaleString(locale(), { maximumFractionDigits: 2 }) });
+const getraenkeText = (l) => GETRAENKE.map(([k, name]) => [l.filter((x) => x.art === k).length, name]).filter(([n]) => n).map(([n, name]) => `${n} × ${name}`).join(', ');
+
+function TrinkenKachel({ trinken, heute }) {
+  const [datum, setDatum] = useState('');
+  const [busy, setBusy] = useState(false);
+  const tag = datum || heute;
+  const desTages = (trinken.zeilen || []).filter((z) => z.datum === tag);
+  async function weniger(art) {
+    const letzte = desTages.find((z) => z.art === art);
+    if (!letzte) return;
+    setBusy(true);
+    await trinken.loeschen(letzte.id);
+    setBusy(false);
+  }
+  return html`<section class="tile">
+    <h2>${tr('Trinken')} <input type="date" class="trink-datum" value=${tag} max=${heute} aria-label=${tr('Datum')} onInput=${(e) => setDatum(e.target.value)} /></h2>
+    ${GETRAENKE.map(([k, name, ml]) => {
+      const n = desTages.filter((z) => z.art === k).length;
+      return html`<div class="privat-zeile" key=${k}>
+        <div><span>${name}</span><span class="muted small">${ml} ml</span></div>
+        <button type="button" class="icon-btn trink-knopf" disabled=${!n || busy} aria-label=${tr('{0}: eins weniger', { 0: name })} onClick=${() => weniger(k)}>−</button>
+        <b class="trink-n" aria-live="polite">${n}</b>
+        <button type="button" class="icon-btn trink-knopf plus" aria-label=${tr('{0}: eins mehr', { 0: name })} onClick=${() => trinken.anlegen({ datum: tag, art: k, ml })}>+</button></div>`;
+    })}
+    ${trinken.fehler && html`<p class="form-error fit-fehler" role="alert">${trinken.fehler}</p>`}
+  </section>`;
+}
+
+function ErnaehrungPage() {
+  const trinken = usePrivat('trinken', (a, b) => b.datum.localeCompare(a.datum) || b.id - a.id);
+  const { zeilen, fehler, setFehler, anlegen, loeschen } = usePrivat('ernaehrung',
+    (a, b) => b.datum.localeCompare(a.datum) || MZ_RANG[a.mahlzeit] - MZ_RANG[b.mahlzeit] || a.id - b.id);
+  const [datum, setDatum] = useState('');
+  const [mahlzeit, setMahlzeit] = useState('');
+  const [text, setText] = useState('');
+  const [eiweiss, setEiweiss] = useState('');
+  const [busy, setBusy] = useState(false);
+  const heute = todayStr();
+  const liste = zeilen || [];
+  const mz = mahlzeit || mahlzeitJetzt();
+
+  const tage = useMemo(() => {
+    const m = new Map();
+    for (const z of liste) m.set(z.datum, [...(m.get(z.datum) || []), z]);
+    // Auch Tage zeigen, an denen nur Getränke eingetragen sind
+    for (const z of trinken.zeilen || []) if (!m.has(z.datum)) m.set(z.datum, []);
+    return [...m.entries()].sort((a, b) => b[0].localeCompare(a[0]));
+  }, [zeilen, trinken.zeilen]);
+  const getrunken = (d) => (trinken.zeilen || []).filter((z) => z.datum === d);
+  // Schon einmal eingetragene Mahlzeiten, jeweils mit dem zuletzt genannten Eiweiß
+  const frueher = useMemo(() => {
+    const m = new Map();
+    for (const z of liste) if (!m.has(z.text) || (m.get(z.text) == null && z.eiweiss != null)) m.set(z.text, z.eiweiss);
+    return m;
+  }, [zeilen]);
+  function textSetzen(v) {
+    setText(v);
+    const g = frueher.get(v);
+    if (g != null && !fitText(eiweiss)) setEiweiss(Number(g).toLocaleString(locale()));
+  }
+
+  async function speichern(ev) {
+    ev.preventDefault();
+    if (!text.trim()) { setFehler(tr('Bitte eintragen, was du gegessen hast.')); return; }
+    const g = eiweissZahl(eiweiss);
+    if (fitText(eiweiss) && g == null) { setFehler(tr('Das Eiweiß bitte in Gramm als Zahl eintragen, zum Beispiel 35.')); return; }
+    setBusy(true);
+    if (await anlegen({ datum: datum || todayStr(), mahlzeit: mz, text: text.trim(), eiweiss: g })) {
+      setText(''); setEiweiss(''); setMahlzeit(''); setDatum('');
+    }
+    setBusy(false);
+  }
+
+  if (!zeilen || !trinken.zeilen) return html`<${PrivatLaedt} title=${tr('Ernährung')} />`;
+  const heuteListe = liste.filter((z) => z.datum === heute);
+  const ab7 = addDays(heute, -6);
+  // Schnitt nur über Tage, an denen Eiweiß eingetragen ist, sonst zählen Lücken als null Gramm
+  const summen = tage.filter(([d]) => d >= ab7 && d <= heute).map(([, l]) => eiweissSumme(l)).filter((n) => n != null);
+  const schnitt = summen.length ? summen.reduce((a, b) => a + b, 0) / summen.length : null;
+  const gramm = (n) => (n == null ? '–' : `${Math.round(n).toLocaleString(locale())} g`);
+
+  return html`<div class="page privat-page">
+    <${PageHead} title=${tr('Ernährung')} />
+    <${NurFuerDich} />
+    <div class="sales-kpis fit-kpis">
+      <div class="kpi"><span class="kpi-label">${tr('Getrunken heute')}</span><b class="kpi-num">${literText(getrunken(heute))}</b>
+        <span class="kpi-sub">${getraenkeText(getrunken(heute)) || tr('Noch nichts eingetragen')}</span></div>
+      <div class="kpi"><span class="kpi-label">${tr('Eiweiß heute')}</span><b class="kpi-num">${gramm(eiweissSumme(heuteListe))}</b>
+        <span class="kpi-sub">${heuteListe.length === 1 ? tr('1 Mahlzeit') : tr('{n} Mahlzeiten', { n: heuteListe.length })}</span></div>
+      <div class="kpi"><span class="kpi-label">${tr('Eiweiß pro Tag')}</span><b class="kpi-num">${gramm(schnitt)}</b>
+        <span class="kpi-sub">${summen.length ? tr('Schnitt der letzten 7 Tage, {n} mit Angabe', { n: summen.length }) : tr('Noch ohne Angabe')}</span></div>
+      <div class="kpi"><span class="kpi-label">${tr('Letzte 7 Tage')}</span><b class="kpi-num">${tage.filter(([d]) => d >= ab7 && d <= heute).length}</b>
+        <span class="kpi-sub">${tr('Tage mit Einträgen')}</span></div>
+    </div>
+    <div class="sales-grid fit-grid">
+      <div class="sales-side">
+      <${TrinkenKachel} trinken=${trinken} heute=${heute} />
+      <form class="tile fit-form" onSubmit=${speichern}>
+        <h2>${tr('Mahlzeit eintragen')}</h2>
+        <div class="field"><span>${tr('Mahlzeit')}</span><${Auswahl} liste=${MAHLZEITEN} wert=${mz} onWahl=${setMahlzeit} /></div>
+        <label class="field"><span>${tr('Was')}</span>
+          <datalist id="essen-frueher">${[...frueher.keys()].slice(0, 100).map((t) => html`<option key=${t} value=${t} />`)}</datalist>
+          <input list="essen-frueher" maxlength="500" placeholder=${tr('z. B. Hähnchen mit Reis und Salat')} value=${text} onInput=${(e) => textSetzen(e.target.value)} /></label>
+        <div class="field-row">
+          <label class="field"><span>${tr('Eiweiß in g')}</span><input inputmode="decimal" placeholder=${tr('optional')} value=${eiweiss} onInput=${(e) => setEiweiss(e.target.value)} /></label>
+          <label class="field"><span>${tr('Datum')}</span><input type="date" value=${datum || heute} max=${heute} onInput=${(e) => setDatum(e.target.value)} /></label>
+        </div>
+        ${fehler && html`<p class="form-error fit-fehler" role="alert">${fehler}</p>`}
+        <div class="form-actions"><button class="btn primary" disabled=${busy}>${busy ? tr('Einen Moment …') : tr('Speichern')}</button></div>
+      </form>
+      </div>
+      <section class="tile">
+        <h2>${tr('Verlauf')}</h2>
+        ${tage.length === 0 && html`<p class="muted small">${tr('Noch nichts eingetragen. Ein kurzer Satz reicht.')}</p>`}
+        ${tage.slice(0, 30).map(([d, l]) => html`<div class="fit-eintrag" key=${d}>
+          <div class="fit-e-kopf"><b>${fitDatum(d)}</b>${eiweissSumme(l) != null && html`<span class="fit-e-art">${tr('{0} Eiweiß', { 0: gramm(eiweissSumme(l)) })}</span>`}</div>
+          ${getrunken(d).length > 0 && html`<p class="muted small trink-tag">${tr('Getrunken: {0}', { 0: `${literText(getrunken(d))} (${getraenkeText(getrunken(d))})` })}</p>`}
+          ${l.map((z) => html`<div class="privat-zeile" key=${z.id}>
+            <div><span class="muted small">${MZ_NAME[z.mahlzeit] || z.mahlzeit}</span><span>${z.text}</span></div>
+            ${z.eiweiss != null && html`<span class="muted">${fitZahl(Number(z.eiweiss))} g</span>`}
+            <${Loeschknopf} onClick=${() => loeschen(z.id, tr('„{0}“ löschen?', { 0: z.text }))} /></div>`)}
+        </div>`)}
+      </section>
+    </div>
+  </div>`;
+}
+
+const GES_ARTEN = [['beschwerde', tr('Beschwerde')], ['termin', tr('Arzttermin')], ['blutwert', tr('Blutwert')]];
+const GES_NAME = Object.fromEntries(GES_ARTEN);
+const GES_STAERKE = [['leicht', tr('Leicht')], ['mittel', tr('Mittel')], ['stark', tr('Stark')]];
+const GES_FELD = {
+  beschwerde: [tr('Was'), tr('z. B. Rückenschmerzen')],
+  termin: [tr('Bei wem oder wofür'), tr('z. B. Hausarzt, Blutabnahme')],
+  blutwert: [tr('Name des Werts'), tr('z. B. Vitamin D')],
+};
+const gesLeer = () => ({ titel: '', staerke: '', uhrzeit: '', wert: '', einheit: '', referenz: '', notiz: '' });
+// Laborwerte dürfen auch „<0,5“ heißen
+const istLaborwert = (v) => /^[<>≤≥]?\s*\d+(?:[.,]\d+)?$/.test(fitText(v));
+const laborZahl = (v) => (/^\d/.test(fitText(v)) ? Number(fitText(v).replace(',', '.')) : null);
+
+function GesundheitPage() {
+  const { zeilen, fehler, setFehler, anlegen, loeschen } = usePrivat('gesundheit',
+    (a, b) => b.datum.localeCompare(a.datum) || String(b.uhrzeit || '').localeCompare(String(a.uhrzeit || '')) || b.id - a.id);
+  const [art, setArt] = useState('beschwerde');
+  const [datum, setDatum] = useState('');
+  const [f, setF] = useState(gesLeer);
+  const [busy, setBusy] = useState(false);
+  const [filter, setFilter] = useState('');
+  const heute = todayStr();
+  const liste = zeilen || [];
+  const feld = (k) => ({ value: f[k], onInput: (e) => { const v = e.target.value; setF((x) => ({ ...x, [k]: v })); } });
+
+  // Blutwerte je Name, älteste zuerst. Groß- und Kleinschreibung ist egal.
+  const werte = useMemo(() => {
+    const m = new Map();
+    for (const z of [...liste].reverse()) {
+      if (z.art !== 'blutwert') continue;
+      const k = z.titel.toLowerCase();
+      m.set(k, [...(m.get(k) || []), z]);
+    }
+    return m;
+  }, [zeilen]);
+  // Maßeinheit und Normbereich vom letzten Mal übernehmen
+  function titelSetzen(v) {
+    const alt = art === 'blutwert' && werte.get(v.trim().toLowerCase())?.slice(-1)[0];
+    setF((x) => ({ ...x, titel: v, ...(alt ? { einheit: x.einheit || alt.einheit || '', referenz: x.referenz || alt.referenz || '' } : {}) }));
+  }
+  function artWaehlen(a) {
+    setArt(a); setF(gesLeer()); setDatum(''); setFehler('');
+  }
+
+  async function speichern(ev) {
+    ev.preventDefault();
+    if (!f.titel.trim()) { setFehler(tr('Bitte das Feld „{0}“ ausfüllen.', { 0: GES_FELD[art][0] })); return; }
+    if (art === 'blutwert' && !istLaborwert(f.wert)) { setFehler(tr('Den Wert bitte als Zahl eintragen, zum Beispiel 32,5 oder <0,5.')); return; }
+    const row = { datum: datum || todayStr(), art, titel: f.titel.trim(), notiz: f.notiz.trim() || null };
+    if (art === 'beschwerde') row.staerke = f.staerke || null;
+    if (art === 'termin') row.uhrzeit = f.uhrzeit || null;
+    if (art === 'blutwert') Object.assign(row, { wert: fitText(f.wert), einheit: f.einheit.trim() || null, referenz: f.referenz.trim() || null });
+    setBusy(true);
+    if (await anlegen(row)) {
+      setF(gesLeer());
+      // Ein Laborbefund hat meist mehrere Werte, deshalb bleibt das Datum dann stehen
+      if (art !== 'blutwert') setDatum('');
+    }
+    setBusy(false);
+  }
+  const weg = (z) => loeschen(z.id, tr('„{0}“ löschen?', { 0: z.titel }));
+
+  if (!zeilen) return html`<${PrivatLaedt} title=${tr('Gesundheit')} />`;
+  const kommend = liste.filter((z) => z.art === 'termin' && z.datum >= heute)
+    .sort((a, b) => a.datum.localeCompare(b.datum) || String(a.uhrzeit || '').localeCompare(String(b.uhrzeit || '')));
+  const verlauf = liste.filter((z) => !(z.art === 'termin' && z.datum >= heute) && (!filter || z.art === filter));
+  const beschwerden30 = liste.filter((z) => z.art === 'beschwerde' && z.datum >= addDays(heute, -29)).length;
+  const letzterWert = liste.find((z) => z.art === 'blutwert');
+  const uhr = (z) => (z.uhrzeit ? tr('{0} Uhr', { 0: String(z.uhrzeit).slice(0, 5) }) : '');
+  const [feldName, feldBeispiel] = GES_FELD[art];
+  const titelListe = [...new Set(liste.filter((z) => z.art === art).map((z) => z.titel))];
+
+  return html`<div class="page privat-page">
+    <${PageHead} title=${tr('Gesundheit')} />
+    <${NurFuerDich} />
+    <div class="sales-kpis fit-kpis drei">
+      <div class="kpi"><span class="kpi-label">${tr('Nächster Arzttermin')}</span><b class="kpi-num fit-klein">${kommend[0] ? fitDatum(kommend[0].datum) : '–'}</b>
+        <span class="kpi-sub">${kommend[0] ? [uhr(kommend[0]), kommend[0].titel].filter(Boolean).join(' · ') : tr('Keiner eingetragen')}</span></div>
+      <div class="kpi"><span class="kpi-label">${tr('Beschwerden')}</span><b class="kpi-num">${beschwerden30}</b>
+        <span class="kpi-sub">${tr('in den letzten 30 Tagen')}</span></div>
+      <div class="kpi"><span class="kpi-label">${tr('Letzte Blutwerte')}</span><b class="kpi-num fit-klein">${letzterWert ? shortDate(letzterWert.datum) : '–'}</b>
+        <span class="kpi-sub">${werte.size === 1 ? tr('1 Wert im Verlauf') : tr('{n} Werte im Verlauf', { n: werte.size })}</span></div>
+    </div>
+    <div class="sales-grid fit-grid">
+      <div class="sales-side">
+        <form class="tile fit-form" onSubmit=${speichern}>
+          <h2>${tr('Eintragen')}</h2>
+          <${Auswahl} liste=${GES_ARTEN} wert=${art} onWahl=${artWaehlen} />
+          <label class="field"><span>${feldName}</span>
+            <datalist id="ges-titel">${titelListe.map((t) => html`<option key=${t} value=${t} />`)}</datalist>
+            <input list="ges-titel" maxlength="200" placeholder=${feldBeispiel} value=${f.titel} onInput=${(e) => titelSetzen(e.target.value)} /></label>
+          ${art === 'beschwerde' && html`<div class="field"><span>${tr('Stärke')}</span>
+            <${Auswahl} liste=${GES_STAERKE} wert=${f.staerke} onWahl=${(k) => setF((x) => ({ ...x, staerke: x.staerke === k ? '' : k }))} /></div>`}
+          ${art === 'blutwert' && html`<div class="field-row">
+            <label class="field"><span>${tr('Wert')}</span><input inputmode="decimal" ...${feld('wert')} /></label>
+            <label class="field"><span>${tr('Maßeinheit')}</span><input placeholder=${tr('z. B. ng/ml')} ...${feld('einheit')} /></label></div>
+            <label class="field"><span>${tr('Normbereich laut Labor')}</span><input placeholder=${tr('optional')} ...${feld('referenz')} /></label>`}
+          <div class="field-row">
+            <label class="field"><span>${tr('Datum')}</span><input type="date" value=${datum || heute} max=${art === 'termin' ? undefined : heute} onInput=${(e) => setDatum(e.target.value)} /></label>
+            ${art === 'termin' && html`<label class="field"><span>${tr('Uhrzeit')}</span><input type="time" ...${feld('uhrzeit')} /></label>`}
+          </div>
+          <label class="field"><span>${tr('Notiz')}</span><input placeholder=${tr('optional')} ...${feld('notiz')} /></label>
+          ${fehler && html`<p class="form-error fit-fehler" role="alert">${fehler}</p>`}
+          <div class="form-actions"><button class="btn primary" disabled=${busy}>${busy ? tr('Einen Moment …') : tr('Speichern')}</button></div>
+        </form>
+        <section class="tile">
+          <h2>${tr('Blutwerte')}</h2>
+          ${werte.size === 0 && html`<p class="muted small">${tr('Hier erscheint je Wert der Verlauf über die Zeit.')}</p>`}
+          ${[...werte.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([k, l]) => {
+            const z = l[l.length - 1];
+            // Eine Linie nur, wenn alles dieselbe Maßeinheit hat, sonst wäre sie irreführend
+            const zahlen = l.every((x) => (x.einheit || '') === (z.einheit || '')) ? l.map((x) => laborZahl(x.wert)).filter((n) => n != null) : [];
+            return html`<div class="fit-fort" key=${k}>
+              <div class="fit-fort-kopf"><span>${z.titel}</span><b>${[z.wert.replace('.', getLang() === 'en' ? '.' : ','), z.einheit].filter(Boolean).join(' ')}</b></div>
+              <div class="muted small">${[shortDate(z.datum), z.referenz && tr('Normbereich {0}', { 0: z.referenz })].filter(Boolean).join(' · ')}</div>
+              <${FitLinie} werte=${zahlen} /></div>`;
+          })}
+        </section>
+      </div>
+      <div class="sales-side">
+        ${kommend.length > 0 && html`<section class="tile"><h2>${tr('Kommende Arzttermine')}</h2>
+          ${kommend.map((z) => html`<div class="privat-zeile" key=${z.id}>
+            <div><span class="muted small">${[fitDatum(z.datum), uhr(z)].filter(Boolean).join(' · ')}</span><span>${z.titel}</span>
+              ${z.notiz && html`<span class="muted small">${z.notiz}</span>`}</div>
+            <${Loeschknopf} onClick=${() => weg(z)} /></div>`)}</section>`}
+        <section class="tile">
+          <h2>${tr('Verlauf')}</h2>
+          <${Auswahl} liste=${[['', tr('Alle')], ...GES_ARTEN]} wert=${filter} onWahl=${setFilter} />
+          ${verlauf.length === 0 && html`<p class="muted small">${tr('Hier ist noch nichts eingetragen.')}</p>`}
+          ${verlauf.slice(0, 60).map((z) => html`<div class="privat-zeile" key=${z.id}>
+            <div><span class="muted small">${[fitDatum(z.datum), GES_NAME[z.art], uhr(z)].filter(Boolean).join(' · ')}</span><span>${z.titel}</span>
+              ${z.notiz && html`<span class="muted small">${z.notiz}</span>`}</div>
+            <span class="muted">${z.art === 'blutwert' ? [z.wert, z.einheit].filter(Boolean).join(' ') : (GES_STAERKE.find(([k]) => k === z.staerke) || [])[1]}</span>
+            <${Loeschknopf} onClick=${() => weg(z)} /></div>`)}
         </section>
       </div>
     </div>
