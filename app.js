@@ -3525,7 +3525,7 @@ const eiweissSumme = (l) => {
 };
 
 // Trinken (62_trinken.sql): eine Zeile je Glas oder Tasse, die Menge ist ein üblicher Richtwert
-const GETRAENKE = [['wasser', tr('Wasser'), 250], ['kaffee', tr('Kaffee'), 150], ['tee', tr('Tee'), 250], ['sonstiges', tr('Sonstiges'), 250]];
+const GETRAENKE = [['wasser', tr('Wasser'), 350], ['kaffee', tr('Kaffee'), 100], ['tee', tr('Tee'), 250], ['sonstiges', tr('Sonstiges'), 250]];
 const literText = (l) => tr('{0} l', { 0: (l.reduce((s, x) => s + x.ml, 0) / 1000).toLocaleString(locale(), { maximumFractionDigits: 2 }) });
 const getraenkeText = (l) => GETRAENKE.map(([k, name]) => [l.filter((x) => x.art === k).length, name]).filter(([n]) => n).map(([n, name]) => `${n} × ${name}`).join(', ');
 
